@@ -5029,7 +5029,9 @@ static void install_msl_memory_hle(CPUState* cpu) {
                                          0x7C7F1B78u, 0x4800001Du};
     static const u32 kFillMemHead[] = {0x28050020u, 0x5484063Eu, 0x38C3FFFFu};
     u32 found_memcpy = 0, found_memset = 0, found_forward = 0;
-    for (u32 a = HLE_CODE_BASE; a < HLE_CODE_BASE + 0x2000u; a += 4u) {
+    // The first text section (to 0x80005600 on both discs): the USA's memcpy
+    // is at 0x80005278, the PAL's at 0x800031EC.
+    for (u32 a = HLE_CODE_BASE; a < HLE_CODE_BASE + 0x2600u; a += 4u) {
         if (!found_memcpy && code_matches(cpu, a, kMemcpyHead, 2) &&
             code_matches(cpu, a + 8u, kCopyForward, 9) &&
             code_matches(cpu, a + 0x2Cu, kMemcpyTail, 9))
@@ -5789,7 +5791,8 @@ static void find_camera(CPUState* cpu) {
     const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
     const u32 from = pal ? 0x801E4C1Cu : 0x801F0430u;
     const u32 look_at = sdk_symbol_address("C_MTXLookAt");
-    static const u32 kArgs[] = {0x7F84E378u, 0x387F018Cu, 0x38A10018u, 0x38DC000Cu};
+    // The camera's matrix is at +0x18C in its object on PAL, +0x1C8 on USA.
+    const u32 kArgs[] = {0x7F84E378u, pal ? 0x387F018Cu : 0x387F01C8u, 0x38A10018u, 0x38DC000Cu};
     HleDispatchEntry* entry = hle_dispatch_entry(look_at);
     for (u32 at = from; at < from + 0x200u && entry != NULL; at += 4u) {
         const u32 bl = mem_read32(cpu, at + 16u);
@@ -5933,6 +5936,119 @@ static void hle_set_health_inner(CPUState* cpu) {
     fprintf(stderr, "[debug] one-hit kill: stats 0x%08X health %d -> 0 (the game set %d)\n", stats, health, wanted);
 }
 
+// --- The USA disc ------------------------------------------------------------
+// The features below (insanity, the controller's sounds and light bar, the
+// debug menu) name the game's code and data at PAL (GEDP01) addresses. The USA
+// disc (GEDE01) has the same code elsewhere: each address is listed with the
+// USA's, found by the function that holds it (the decomp's map, placed on the
+// PAL disc by tools/symbols.py) and the same instructions round it, checked
+// word for word, or the data by its content; where an instruction differs (a
+// small-data offset, a call's distance) the USA's word is listed too, and the
+// small-data variables read directly (r13 - offset) have the USA's offsets.
+// On any other disc nothing is known: ed_at gives 0, so each feature's own
+// checks fail and it stays off.
+typedef struct {
+    u32 pal, usa;
+} EdPair;
+
+static const EdPair kUsaAddresses[] = {
+    // Insanity: the request setter (stw r3, mode(r13); blr), the mode table
+    // and the screens' start, the test mode, the roll, the main loop's take
+    // of a request, sanity level, the player's effect record.
+    {0x80018728u, 0x8001D91Cu}, {0x80018734u, 0x8001D928u}, {0x80018738u, 0x8001D92Cu},
+    {0x80018808u, 0x8001D9FCu}, {0x8001880Cu, 0x8001DA00u},
+    // Debug displays: the stamina meter's draw (lwz r0, meter(r13); cmpwi; beq; bl).
+    {0x80028314u, 0x8002B668u}, {0x80028318u, 0x8002B66Cu}, {0x80028320u, 0x8002B674u},
+    // Spawn enemy: the area loader's calls.
+    {0x8003121Cu, 0x80034708u}, {0x80040E94u, 0x80043F44u}, {0x80041868u, 0x80044918u},
+    {0x800418CCu, 0x8004497Cu},
+    // Invincible's hits on body parts: the part damage and its caller's return.
+    {0x800623B0u, 0x8006534Cu}, {0x80062E34u, 0x80065DD0u}, {0x80062E38u, 0x80065DD4u},
+    {0x80068EA8u, 0x8006BE44u}, {0x800697C0u, 0x8006C75Cu}, {0x800697ECu, 0x8006C788u},
+    {0x80069844u, 0x8006C7E0u}, {0x8006A4A8u, 0x8006D444u}, {0x8006DB70u, 0x80070AD8u},
+    {0x8006DB80u, 0x80070AE8u},
+    // The controller's sounds: the stream start's callers (the bl, its return).
+    {0x800ABEB4u, 0x800AE844u}, {0x800ABEB8u, 0x800AE848u},
+    {0x80112D98u, 0x8011A79Cu},
+    // Unlimited ammo: the count setter and the item's data helper.
+    {0x80150814u, 0x801578ACu}, {0x80150818u, 0x801578B0u}, {0x80150820u, 0x801578B8u},
+    {0x80150990u, 0x80157A28u},
+    {0x80164F30u, 0x8016C0A0u}, {0x80164F34u, 0x8016C0A4u}, {0x80165174u, 0x8016C38Cu},
+    {0x80165178u, 0x8016C390u}, {0x801A4884u, 0x801B05E8u},
+    // The light bar: the player's cast and the spell's alignment.
+    {0x801C54C0u, 0x801D1318u}, {0x801C7A98u, 0x801D38E8u},
+    {0x801DCB58u, 0x801E8328u},
+    // The player's light: its load, the lights' channels, the set-up's calls.
+    {0x801E54BCu, 0x801F0CB0u}, {0x801E58C8u, 0x801F10BCu}, {0x801E58FCu, 0x801F10F0u},
+    {0x801F2D84u, 0x801FE63Cu}, {0x801F2D8Cu, 0x801FE644u}, {0x801F2D98u, 0x801FE650u},
+    {0x801F2DB0u, 0x801FE668u}, {0x801F5D18u, 0x802015A4u}, {0x801F6310u, 0x80201B9Cu},
+    {0x801F64C8u, 0x80201D54u}, {0x801F8FD8u, 0x80204844u},
+    {0x80238810u, 0x80238908u}, {0x8024DFC8u, 0x8024A2B8u}, {0x8060546Cu, 0x8063F00Cu},
+    // The debug displays' words (small data beside the widescreen option,
+    // 632 bytes on, as it and the meter's word are).
+    {0x8061F358u, 0x8064CB30u}, {0x8061F35Cu, 0x8064CB34u}, {0x8061F364u, 0x8064CB3Cu},
+    {0x8061F36Cu, 0x8064CB44u}, {0x8061F370u, 0x8064CB48u}, {0x8061F37Cu, 0x8064CB54u},
+    {0x8061F394u, 0x8064CB6Cu}, {0x8061F3B4u, 0x8064CB8Cu}, {0x8061F3D0u, 0x8064CBA8u},
+    {0x8061F3D4u, 0x8064CBACu}, {0x8061F3D8u, 0x8064CBB0u}, {0x8061F3DCu, 0x8064CBB4u},
+};
+
+// The words the checks expect that differ on the USA disc, by PAL address.
+static const EdPair kUsaWords[] = {
+    {0x80018734u, 0x806D9C68u}, {0x80018738u, 0x808D9CA4u}, {0x80018808u, 0x906D9CA4u},
+    {0x80028314u, 0x800DA230u}, {0x80041868u, 0x4BFEFDF1u}, {0x800418CCu, 0x481BCC29u},
+    {0x800697ECu, 0x80CD9F54u}, {0x80069844u, 0x800DA240u}, {0x8006DB80u, 0x3883A2B8u},
+    {0x800ABEB4u, 0x48101DA5u}, {0x80164F30u, 0x48044549u}, {0x80165174u, 0x4804425Du},
+    {0x801F2D84u, 0x3C608064u}, {0x801F2D8Cu, 0x3863F00Cu},
+};
+
+// The small-data variables read at r13 - offset: PAL's, the USA's.
+static const EdPair kUsaSmallData[] = {
+    {24140u, 23380u},  // "This isn't happening!" asked for
+    {24244u, 23480u},  // the mode queued after loading
+    {24632u, 24000u},  // the insanity test mode
+    {25476u, 24748u},  // the insanity effect records
+    {26188u, 25436u},  // the mode asked for
+    {26240u, 25496u},  // the game's mode
+    {26244u, 25500u},  // the mode to go back to
+};
+
+static bool ed_is(const char* id) { return strcmp(ED_GAME_ID, id) == 0; }
+
+static u32 ed_pair(const EdPair* pairs, size_t n, u32 pal, u32 fallback) {
+    for (size_t i = 0; i < n; i++)
+        if (pairs[i].pal == pal)
+            return pairs[i].usa;
+    return fallback;
+}
+
+// This disc's address for a PAL one (0: not known here).
+static u32 ed_at(u32 pal) {
+    if (ed_is("GEDP01"))
+        return pal;
+    if (ed_is("GEDE01"))
+        return ed_pair(kUsaAddresses, sizeof kUsaAddresses / sizeof kUsaAddresses[0], pal, 0u);
+    return 0u;
+}
+
+// The word a check expects at a PAL address, as this disc has it.
+static u32 ed_word(u32 pal, u32 word) {
+    return ed_is("GEDE01") ? ed_pair(kUsaWords, sizeof kUsaWords / sizeof kUsaWords[0], pal, word) : word;
+}
+
+// The instruction a PAL address holds there is at this disc's address (false
+// when the address is not known here).
+static bool ed_code_is(CPUState* cpu, u32 pal, u32 word) {
+    const u32 at = ed_at(pal);
+    return at != 0u && mem_read32(cpu, at) == ed_word(pal, word);
+}
+
+// A small-data variable's offset below r13, as this disc has it.
+static u32 ed_sda(u32 pal_offset) {
+    return ed_is("GEDE01")
+               ? ed_pair(kUsaSmallData, sizeof kUsaSmallData / sizeof kUsaSmallData[0], pal_offset, pal_offset)
+               : pal_offset;
+}
+
 // A hit's damage to one body part, fn(hit, hitter, base): the base, or three
 // times or half of it between creatures of opposed alignments. In the hit
 // code (0x80062E34) the caller takes it off the hit part's points (actor
@@ -5952,7 +6068,7 @@ static void hle_part_damage(CPUState* cpu) {
         fprintf(stderr, "[debug] part damage: hit 0x%08X%s by 0x%08X%s base %d (from 0x%08X)\n", cpu->gpr[3],
                 cpu->gpr[3] == me ? " (player)" : "", cpu->gpr[4], cpu->gpr[4] == me ? " (player)" : "",
                 (s16)cpu->gpr[5], cpu->lr);
-    if (g_one_hit_kills && cpu->lr == PART_HIT_RETURN && me != 0u && cpu->gpr[4] == me && cpu->gpr[3] != me) {
+    if (g_one_hit_kills && cpu->lr == ed_at(PART_HIT_RETURN) && me != 0u && cpu->gpr[4] == me && cpu->gpr[3] != me) {
         cpu->gpr[5] = 9999u;
         fprintf(stderr, "[debug] one-hit kill: 0x%08X takes the whole part\n", cpu->gpr[3]);
     }
@@ -5975,9 +6091,9 @@ static bool g_player_light_found;
 
 static void hle_light_load(CPUState* cpu) {
     g_hle_passthrough = true;
-    if (g_player_light_colour == 0u || cpu->gpr[3] != PLAYER_LIGHT)
+    if (g_player_light_colour == 0u || cpu->gpr[3] != ed_at(PLAYER_LIGHT))
         return;
-    mem_write32(cpu, PLAYER_LIGHT + 12u, g_player_light_colour);
+    mem_write32(cpu, ed_at(PLAYER_LIGHT) + 12u, g_player_light_colour);
     const u32 spot = (cpu->gpr[1] - 0x600u) & ~15u;
     guest_write_f32(cpu, spot, 0.0f);
     guest_write_f32(cpu, spot + 4u, 0.0f);
@@ -6052,13 +6168,13 @@ static void find_health_setter(CPUState* cpu) {
     g_health_found = true;
     // The player's light: lis r3, 0x8060; addi r3, r3, 21612 (0x8060546C) ...
     // li r6, 20000; bl init ... li r6, 7; ... bl load (0x801E54BC).
-    HleDispatchEntry* light_load = hle_dispatch_entry(0x801E54BCu);
-    if (strcmp(ED_GAME_ID, "GEDP01") == 0 && mem_read32(cpu, 0x801F2D84u) == 0x3C608060u &&
-        mem_read32(cpu, 0x801F2D8Cu) == 0x3863546Cu && mem_read32(cpu, 0x801F2D98u) == 0x38C04E20u &&
-        mem_read32(cpu, 0x801F2DB0u) == 0x38C00007u && mem_read32(cpu, 0x801E54BCu) == 0x9421FF50u && light_load != NULL &&
-        light_load->intercept == NULL && light_load->notify == NULL) {
-        HleDispatchEntry* channels = hle_dispatch_entry(0x801E58C8u);
-        if (mem_read32(cpu, 0x801E58C8u) == 0x9421FF60u && mem_read32(cpu, 0x801E58FCu) == 0x7C7D1B78u &&
+    HleDispatchEntry* light_load = ed_at(0x801E54BCu) != 0u ? hle_dispatch_entry(ed_at(0x801E54BCu)) : NULL;
+    if (ed_code_is(cpu, 0x801F2D84u, 0x3C608060u) && ed_code_is(cpu, 0x801F2D8Cu, 0x3863546Cu) &&
+        ed_code_is(cpu, 0x801F2D98u, 0x38C04E20u) && ed_code_is(cpu, 0x801F2DB0u, 0x38C00007u) &&
+        ed_code_is(cpu, 0x801E54BCu, 0x9421FF50u) && light_load != NULL && light_load->intercept == NULL &&
+        light_load->notify == NULL) {
+        HleDispatchEntry* channels = hle_dispatch_entry(ed_at(0x801E58C8u));
+        if (ed_code_is(cpu, 0x801E58C8u, 0x9421FF60u) && ed_code_is(cpu, 0x801E58FCu, 0x7C7D1B78u) &&
             channels != NULL && channels->intercept == NULL && channels->notify == NULL) {
             light_load->intercept = hle_light_load;
             channels->intercept = hle_light_channels;
@@ -6070,9 +6186,9 @@ static void find_health_setter(CPUState* cpu) {
     const char* test_light = getenv("ED_PLAYER_LIGHT");  // testing: RRGGBBAA
     if (test_light != NULL)
         hle_set_player_light((u32)strtoul(test_light, NULL, 16));
-    HleDispatchEntry* part = hle_dispatch_entry(0x800623B0u);
-    if (strcmp(ED_GAME_ID, "GEDP01") == 0 && mem_read32(cpu, 0x800623B0u) == 0x9421FFE0u &&
-        mem_read32(cpu, PART_HIT_RETURN - 4u) == 0x4BFFF57Du && part != NULL && part->intercept == NULL &&
+    HleDispatchEntry* part = ed_at(0x800623B0u) != 0u ? hle_dispatch_entry(ed_at(0x800623B0u)) : NULL;
+    if (ed_code_is(cpu, 0x800623B0u, 0x9421FFE0u) && ed_code_is(cpu, PART_HIT_RETURN - 4u, 0x4BFFF57Du) &&
+        part != NULL && part->intercept == NULL &&
         part->notify == NULL) {
         part->intercept = hle_part_damage;
         g_part_damage_found = true;
@@ -6336,11 +6452,11 @@ static void log_game_mode(CPUState* cpu) {
     if (!on || !sda_ready(cpu))
         return;
     static u32 queued_was = 0xFFFFFFFFu;
-    const u32 mode = mem_read32(cpu, cpu->gpr[13] - 26240u);
-    const u32 queued = mem_read32(cpu, cpu->gpr[13] - 24244u);
+    const u32 mode = mem_read32(cpu, cpu->gpr[13] - ed_sda(26240u));
+    const u32 queued = mem_read32(cpu, cpu->gpr[13] - ed_sda(24244u));
     if (mode != was || queued != queued_was)
         fprintf(stderr, "[mode] %u -> %u (requested %u, back to %u, after loading %u) at frame %llu\n", was, mode,
-                mem_read32(cpu, cpu->gpr[13] - 26188u), mem_read32(cpu, cpu->gpr[13] - 26244u), queued,
+                mem_read32(cpu, cpu->gpr[13] - ed_sda(26188u)), mem_read32(cpu, cpu->gpr[13] - ed_sda(26244u)), queued,
                 (unsigned long long)(cpu->timebase / 675000ull));
     was = mode;
     queued_was = queued;
@@ -6386,11 +6502,11 @@ static void request_insanity(CPUState* cpu) {
     if (mode < 0 || !g_insanity_found || !sda_ready(cpu))
         return;
     g_insanity_request = -1;
-    if (mem_read32(cpu, cpu->gpr[13] - 26240u) != GAME_MODE_PLAY) {
+    if (mem_read32(cpu, cpu->gpr[13] - ed_sda(26240u)) != GAME_MODE_PLAY) {
         fprintf(stderr, "[debug] insanity effect %d: not in play\n", mode);
         return;
     }
-    mem_write32(cpu, cpu->gpr[13] - 26188u, (u32)mode);
+    mem_write32(cpu, cpu->gpr[13] - ed_sda(26188u), (u32)mode);
     fprintf(stderr, "[debug] insanity effect: mode %d\n", mode);
 }
 
@@ -6428,7 +6544,7 @@ static int player_insanity_effect(CPUState* cpu, u32* state);
 static void force_insanity(CPUState* cpu) {
     if (!sda_ready(cpu))
         return;
-    g_game_mode_now = (int)mem_read32(cpu, cpu->gpr[13] - 26240u);
+    g_game_mode_now = (int)mem_read32(cpu, cpu->gpr[13] - ed_sda(26240u));
     // After one of ours: "This isn't happening!", as after the game's own
     // (play asks for mode 12 while r13-24140 is set: 0x80113DEC, 0x80113E04).
     // Play drops the request when it cannot have it at once (in a fight, above
@@ -6444,10 +6560,10 @@ static void force_insanity(CPUState* cpu) {
             line_reads = 0u;
         } else if (--line_reads == 0u) {
             u32 level = 0;
-            hle_guest_call(cpu, 0x80068EA8u, NULL, 0, 0.0, &level);
+            hle_guest_call(cpu, ed_at(0x80068EA8u), NULL, 0, 0.0, &level);
             fprintf(stderr, "[insanity] \"This isn't happening!\" not had in ten seconds (sanity level %u)\n", level);
         } else {
-            mem_write32(cpu, cpu->gpr[13] - 24140u, 1u);
+            mem_write32(cpu, cpu->gpr[13] - ed_sda(24140u), 1u);
         }
     }
     int effect = g_insanity_force;
@@ -6458,18 +6574,18 @@ static void force_insanity(CPUState* cpu) {
             fprintf(stderr, "[debug] the game's insanity effect %d: %s\n", g_insanity_once,
                     g_insanity_once_reads > 600u ? "not here" : "started");
             g_insanity_once = -1;
-            mem_write32(cpu, cpu->gpr[13] - INSANITY_TEST_MODE, 0u);
+            mem_write32(cpu, cpu->gpr[13] - ed_sda(INSANITY_TEST_MODE), 0u);
             for (u32 i = 0; i < INSANITY_EFFECTS; i++)
-                mem_write32(cpu, INSANITY_FORCE_LIST + 4u * i, 0u);
+                mem_write32(cpu, ed_at(INSANITY_FORCE_LIST) + 4u * i, 0u);
             return;
         }
         effect = g_insanity_once;
     }
     if (effect < 0)
         return;
-    mem_write32(cpu, cpu->gpr[13] - INSANITY_TEST_MODE, 1u);
+    mem_write32(cpu, cpu->gpr[13] - ed_sda(INSANITY_TEST_MODE), 1u);
     for (u32 i = 0; i < INSANITY_EFFECTS; i++)
-        mem_write32(cpu, INSANITY_FORCE_LIST + 4u * i, i == (u32)effect ? 1u : 0u);
+        mem_write32(cpu, ed_at(INSANITY_FORCE_LIST) + 4u * i, i == (u32)effect ? 1u : 0u);
 }
 
 void hle_insanity_recovered(void) { g_insanity_recovered = true; }
@@ -6494,7 +6610,7 @@ void hle_play_game_insanity(int effect) {
 // sanity level allows. Ours stand in for some of the game's, never add to
 // them (once its effects are spent, most of its rolls come to nothing).
 static u32 game_effects_ready(CPUState* cpu, u32 count, u32 level) {
-    const u32 records = mem_read32(cpu, cpu->gpr[13] - 25476u);
+    const u32 records = mem_read32(cpu, cpu->gpr[13] - ed_sda(25476u));
     u32 ready = 0;
     for (u32 i = 0; i < count && i < INSANITY_EFFECTS && guest_ram_range_valid(cpu, records + 36u * i, 36u); i++) {
         const u32 record = records + 36u * i;
@@ -6524,12 +6640,12 @@ static void hle_insanity_roll(CPUState* cpu) {
 // its number, and in *state its stage (3 ready, 4 running, 5 waiting), or -1.
 static int player_insanity_effect(CPUState* cpu, u32* state) {
     u32 r = 0, character = 0, holder = 0;
-    if (!hle_guest_call(cpu, 0x801F6310u, NULL, 0, 0.0, &r) || r == 0u)
+    if (!hle_guest_call(cpu, ed_at(0x801F6310u), NULL, 0, 0.0, &r) || r == 0u)
         return -1;
     const u32 args[] = {r, 32u};
-    if (!hle_guest_call(cpu, 0x801F8FD8u, args, 2, 0.0, &character) || character == 0u)
+    if (!hle_guest_call(cpu, ed_at(0x801F8FD8u), args, 2, 0.0, &character) || character == 0u)
         return -1;
-    if (!hle_guest_call(cpu, 0x8006A4A8u, &character, 1, 0.0, &holder) || !guest_ram_range_valid(cpu, holder + 4u, 4u))
+    if (!hle_guest_call(cpu, ed_at(0x8006A4A8u), &character, 1, 0.0, &holder) || !guest_ram_range_valid(cpu, holder + 4u, 4u))
         return -1;
     const u32 record = mem_read32(cpu, holder + 4u);
     if (!guest_ram_range_valid(cpu, record, 12u))
@@ -6547,11 +6663,11 @@ static bool insanity_screen(u32 mode) { return mode == 7u || mode == 8u || (mode
 
 static void hle_mode_switch(CPUState* cpu) {
     g_hle_passthrough = true;
-    const u32 asked = mem_read32(cpu, cpu->gpr[13] - 26188u);
+    const u32 asked = mem_read32(cpu, cpu->gpr[13] - ed_sda(26188u));
     if (g_insanity_swap < 0 || asked == (u32)g_insanity_swap || !insanity_screen(asked) ||
-        asked == mem_read32(cpu, cpu->gpr[13] - 26240u))
+        asked == mem_read32(cpu, cpu->gpr[13] - ed_sda(26240u)))
         return;
-    mem_write32(cpu, cpu->gpr[13] - 26188u, (u32)g_insanity_swap);
+    mem_write32(cpu, cpu->gpr[13] - ed_sda(26188u), (u32)g_insanity_swap);
     fprintf(stderr, "[debug] insanity screen %u asked for: %d instead\n", asked, g_insanity_swap);
 }
 
@@ -6617,8 +6733,9 @@ static void install_sound_log(CPUState* cpu) {
 static void hle_voice_start(CPUState* cpu) {
     g_hle_passthrough = true;
     const u32 stream = cpu->gpr[3] & 0xFFFFu;
-    const bool knock = stream == 14u && (cpu->lr == VOICE_FROM_FN126 || cpu->lr == VOICE_FROM_FN114);
-    const bool mutter = ((stream >= 595u && stream <= 599u) || stream == 479u) && cpu->lr == VOICE_FROM_CHARACTER;
+    const bool knock = stream == 14u && (cpu->lr == ed_at(VOICE_FROM_FN126) || cpu->lr == ed_at(VOICE_FROM_FN114));
+    const bool mutter =
+        ((stream >= 595u && stream <= 599u) || stream == 479u) && cpu->lr == ed_at(VOICE_FROM_CHARACTER);
     if ((!knock && !mutter) || !pad_sound_stream(stream, cpu->gpr[4] & 0xFFu))
         return;
     if (mutter) {
@@ -6637,12 +6754,10 @@ static void install_pad_sound(CPUState* cpu) {
     if (!pad_sound_available())
         return;
 #endif
-    if (strcmp(ED_GAME_ID, "GEDP01") != 0)
-        return;
-    HleDispatchEntry* entry = hle_dispatch_entry(VOICE_START);
+    HleDispatchEntry* entry = ed_at(VOICE_START) != 0u ? hle_dispatch_entry(ed_at(VOICE_START)) : NULL;
     if (entry != NULL && entry->intercept == NULL && entry->notify == NULL &&
-        mem_read32(cpu, VOICE_START) == 0x9421FFC0u && mem_read32(cpu, VOICE_FROM_FN126 - 4u) == 0x4803F711u &&
-        mem_read32(cpu, VOICE_FROM_CHARACTER - 4u) == 0x480F89D1u)
+        ed_code_is(cpu, VOICE_START, 0x9421FFC0u) && ed_code_is(cpu, VOICE_FROM_FN126 - 4u, 0x4803F711u) &&
+        ed_code_is(cpu, VOICE_FROM_CHARACTER - 4u, 0x480F89D1u))
         entry->intercept = hle_voice_start;
     else
         fprintf(stderr, "[pad sound] the game's stream start not found: these sounds stay on the TV\n");
@@ -6661,11 +6776,9 @@ static void note_cast(CPUState* cpu) {
 }
 
 static void install_cast_light(CPUState* cpu) {
-    if (strcmp(ED_GAME_ID, "GEDP01") != 0)
-        return;
-    HleDispatchEntry* entry = hle_dispatch_entry(CAST_SPELL);
+    HleDispatchEntry* entry = ed_at(CAST_SPELL) != 0u ? hle_dispatch_entry(ed_at(CAST_SPELL)) : NULL;
     if (entry != NULL && entry->intercept == NULL && entry->notify == NULL &&
-        mem_read32(cpu, CAST_SPELL) == 0x9421FFF0u && mem_read32(cpu, SPELL_ALIGNMENT) == 0x5460073Eu)
+        ed_code_is(cpu, CAST_SPELL, 0x9421FFF0u) && ed_code_is(cpu, SPELL_ALIGNMENT, 0x5460073Eu))
         entry->notify = note_cast;
     else
         fprintf(stderr, "[controls] the game's spell cast not found: no light bar for spells\n");
@@ -6675,32 +6788,32 @@ static void find_insanity(CPUState* cpu) {
     install_pad_sound(cpu);
     install_cast_light(cpu);
     install_sound_log(cpu);
-    if (strcmp(ED_GAME_ID, "GEDP01") != 0 || mem_read32(cpu, 0x80018808u) != 0x906D99B4u ||
-        mem_read32(cpu, 0x8001880Cu) != 0x4E800020u || mem_read32(cpu, 0x80238810u + 7u * 8u) != 0x80112D98u ||
-        mem_read32(cpu, 0x80238810u + 13u * 8u) != 0x80112D98u) {
+    const u32 table = ed_at(0x80238810u), screens = ed_at(0x80112D98u);
+    if (!ed_code_is(cpu, 0x80018808u, 0x906D99B4u) || !ed_code_is(cpu, 0x8001880Cu, 0x4E800020u) || table == 0u ||
+        screens == 0u || mem_read32(cpu, table + 7u * 8u) != screens || mem_read32(cpu, table + 13u * 8u) != screens) {
         fprintf(stderr, "[debug] the game's insanity screens not found\n");
         return;
     }
     g_insanity_found = true;
     const char* force = getenv("ED_INSANITY_FORCE");
     if (force != NULL && atoi(force) > 0 && atoi(force) < (int)INSANITY_EFFECTS &&
-        mem_read32(cpu, 0x8006DB70u) == 0x3C608025u && mem_read32(cpu, 0x8006DB80u) == 0x3883DFC8u &&
-        mem_read32(cpu, 0x80069844u) == 0x800D9FC8u) {
+        ed_code_is(cpu, 0x8006DB70u, 0x3C608025u) && ed_code_is(cpu, 0x8006DB80u, 0x3883DFC8u) &&
+        ed_code_is(cpu, 0x80069844u, 0x800D9FC8u)) {
         g_insanity_force = atoi(force);
         fprintf(stderr, "[debug] the game's insanity test mode, effect %d\n", g_insanity_force);
     }
 #ifdef ED_AURORA
-    HleDispatchEntry* roll = hle_dispatch_entry(0x800697C0u);
-    if (roll != NULL && roll->intercept == NULL && roll->notify == NULL && mem_read32(cpu, 0x800697C0u) == 0x9421FFC0u &&
-        mem_read32(cpu, 0x800697ECu) == 0x80CD9C7Cu)
+    HleDispatchEntry* roll = ed_at(0x800697C0u) != 0u ? hle_dispatch_entry(ed_at(0x800697C0u)) : NULL;
+    if (roll != NULL && roll->intercept == NULL && roll->notify == NULL && ed_code_is(cpu, 0x800697C0u, 0x9421FFC0u) &&
+        ed_code_is(cpu, 0x800697ECu, 0x80CD9C7Cu))
         roll->intercept = hle_insanity_roll;
     else
         fprintf(stderr, "[debug] the game's insanity roll not found: the recomp's effects stay off\n");
 #endif
     const char* swap = getenv("ED_INSANITY_SWAP");
-    HleDispatchEntry* entry = hle_dispatch_entry(0x80018728u);
+    HleDispatchEntry* entry = ed_at(0x80018728u) != 0u ? hle_dispatch_entry(ed_at(0x80018728u)) : NULL;
     if (swap != NULL && insanity_screen((u32)atoi(swap)) && entry != NULL && entry->intercept == NULL &&
-        entry->notify == NULL && mem_read32(cpu, 0x80018734u) == 0x806D9980u && mem_read32(cpu, 0x80018738u) == 0x808D99B4u) {
+        entry->notify == NULL && ed_code_is(cpu, 0x80018734u, 0x806D9980u) && ed_code_is(cpu, 0x80018738u, 0x808D99B4u)) {
         g_insanity_swap = atoi(swap);
         entry->intercept = hle_mode_switch;
         fprintf(stderr, "[debug] insanity screens: %d plays in place of each\n", g_insanity_swap);
@@ -6867,12 +6980,13 @@ static void hle_set_count(CPUState* cpu) {
 }
 
 static void find_count_setter(CPUState* cpu) {
-    const u32 fn = 0x80150990u;
-    HleDispatchEntry* entry = hle_dispatch_entry(fn);
-    if (strcmp(ED_GAME_ID, "GEDP01") != 0 || mem_read32(cpu, fn) != 0x9421FFF0u ||
+    // Its helpers' layout round it is the same on the USA disc (offsets from fn).
+    const u32 fn = ed_at(0x80150990u), data = ed_at(0x80150814u);
+    HleDispatchEntry* entry = fn != 0u ? hle_dispatch_entry(fn) : NULL;
+    if (fn == 0u || data == 0u || mem_read32(cpu, fn) != 0x9421FFF0u ||
         mem_read32(cpu, fn + 0x1Cu) != 0x4BFFFE75u || mem_read32(cpu, fn + 0x30u) != 0xB3E30044u ||
-        mem_read32(cpu, fn + 0x3Cu) != 0x9BE3004Au || mem_read32(cpu, 0x80150820u + 0x0Cu) != 0x4BFFFFE9u ||
-        mem_read32(cpu, 0x80150814u) != 0x80630004u || mem_read32(cpu, 0x80150818u) != 0x80630000u ||
+        mem_read32(cpu, fn + 0x3Cu) != 0x9BE3004Au || mem_read32(cpu, data + 0x18u) != 0x4BFFFFE9u ||
+        mem_read32(cpu, data) != 0x80630004u || mem_read32(cpu, data + 4u) != 0x80630000u ||
         entry == NULL || entry->intercept != NULL || entry->notify != NULL) {
         fprintf(stderr, "[debug] the game's item counts not found: no Unlimited ammo\n");
         return;
@@ -6921,21 +7035,22 @@ static void apply_debug_views(CPUState* cpu) {
     if (!g_debug_flags_found || !sda_ready(cpu))
         return;
     if (g_debug_view != g_debug_view_shown && g_debug_view_shown != 0)
-        mem_write32(cpu, kDebugViews[g_debug_view_shown - 1].address, 0u);
-    if (g_debug_view != 0 && mem_read32(cpu, kDebugViews[g_debug_view - 1].address) != 1u)
-        mem_write32(cpu, kDebugViews[g_debug_view - 1].address, 1u);
+        mem_write32(cpu, ed_at(kDebugViews[g_debug_view_shown - 1].address), 0u);
+    if (g_debug_view != 0 && mem_read32(cpu, ed_at(kDebugViews[g_debug_view - 1].address)) != 1u)
+        mem_write32(cpu, ed_at(kDebugViews[g_debug_view - 1].address), 1u);
     g_debug_view_shown = g_debug_view;
     if (g_stamina_meter || g_stamina_meter_shown)
-        if (mem_read32(cpu, STAMINA_METER) != (g_stamina_meter ? 1u : 0u))
-            mem_write32(cpu, STAMINA_METER, g_stamina_meter ? 1u : 0u);
+        if (mem_read32(cpu, ed_at(STAMINA_METER)) != (g_stamina_meter ? 1u : 0u))
+            mem_write32(cpu, ed_at(STAMINA_METER), g_stamina_meter ? 1u : 0u);
     g_stamina_meter_shown = g_stamina_meter;
 }
 
 // The meter's draw (PAL): lwz r0, -24648(r13) (0x8061F3D8 with r13 at
 // 0x80625420); cmpwi r0, 0; beq; bl draw.
 static void find_debug_views(CPUState* cpu) {
-    if (strcmp(ED_GAME_ID, "GEDP01") != 0 || mem_read32(cpu, 0x80028314u) != 0x800D9FB8u ||
-        mem_read32(cpu, 0x80028318u) != 0x2C000000u || (mem_read32(cpu, 0x80028320u) & 0xFC000003u) != 0x48000001u) {
+    if (!ed_code_is(cpu, 0x80028314u, 0x800D9FB8u) || !ed_code_is(cpu, 0x80028318u, 0x2C000000u) ||
+        ed_at(0x80028320u) == 0u || (mem_read32(cpu, ed_at(0x80028320u)) & 0xFC000003u) != 0x48000001u ||
+        ed_at(STAMINA_METER) - ED_GUEST_R13 != (u32)(s32)(s16)(mem_read32(cpu, ed_at(0x80028314u)) & 0xFFFFu)) {
         fprintf(stderr, "[debug] the game's debug displays not found: no Stamina meter or Debug view\n");
         return;
     }
@@ -7052,7 +7167,7 @@ static void spawn_requested(CPUState* cpu) {
     u32 made = 0, ignore = 0;
     float at[3];
     spawn_place(cpu, player, at);
-    if (!hle_guest_call(cpu, SPAWN_INIT, &rec, 1, 0.0, &ignore))
+    if (!hle_guest_call(cpu, ed_at(SPAWN_INIT), &rec, 1, 0.0, &ignore))
         return;
     for (u32 i = 0; i < 3u; i++)
         guest_write_f32(cpu, rec + i * 4u, at[i]);
@@ -7060,15 +7175,15 @@ static void spawn_requested(CPUState* cpu) {
     mem_write32(cpu, rec + 20u,
                 (u32)(s32)(s16)mem_read16(cpu, mem_read32(cpu, like + (u32)(s32)g_sanity_actor_offset) + 154u));
     mem_write32(cpu, rec + 40u, mem_read32(cpu, like + 8u));
-    if (!hle_guest_call(cpu, SPAWN_CREATE, &rec, 1, 0.0, &made) || made == 0u) {
+    if (!hle_guest_call(cpu, ed_at(SPAWN_CREATE), &rec, 1, 0.0, &made) || made == 0u) {
         fprintf(stderr, "[debug] spawn: the game made no type %d\n", type);
         return;
     }
     const u32 room_args[] = {made, mem_read32(cpu, cpu->gpr[13] + (u32)(s32)g_spawn_room_offset)};
     const u32 add_args[] = {1u, made};
-    hle_guest_call(cpu, SPAWN_SET_ROOM, room_args, 2, 0.0, &ignore);
-    hle_guest_call(cpu, SPAWN_REGISTER, &made, 1, 0.0, &ignore);
-    hle_guest_call(cpu, SPAWN_ADD, add_args, 2, 0.0, &ignore);
+    hle_guest_call(cpu, ed_at(SPAWN_SET_ROOM), room_args, 2, 0.0, &ignore);
+    hle_guest_call(cpu, ed_at(SPAWN_REGISTER), &made, 1, 0.0, &ignore);
+    hle_guest_call(cpu, ed_at(SPAWN_ADD), add_args, 2, 0.0, &ignore);
     fprintf(stderr, "[debug] spawned type %d (model %d, like 0x%08X) at %.0f %.0f %.0f: 0x%08X\n", type,
             (s32)mem_read32(cpu, rec + 20u), like, at[0], at[1], at[2], made);
 }
@@ -7077,12 +7192,15 @@ static void spawn_requested(CPUState* cpu) {
 // the record's init stores -1 at +16 and the room from r13 at +44 (li r3,
 // -1; li r4, 0; stw r3, 16(r31) ... lwz r3, room(r13); stw r3, 44(r31)).
 static void find_spawn(CPUState* cpu) {
-    const u32 room = mem_read32(cpu, SPAWN_INIT + 0x44u);
-    if (strcmp(ED_GAME_ID, "GEDP01") != 0 || !g_sanity_found || mem_read32(cpu, SPAWN_INIT) != 0x9421FFF0u ||
-        mem_read32(cpu, SPAWN_INIT + 0x28u) != 0x907F0010u || (room >> 16) != 0x806Du ||
-        mem_read32(cpu, SPAWN_INIT + 0x48u) != 0x907F002Cu || mem_read32(cpu, SPAWN_CREATE) != 0x9421FFE0u ||
-        mem_read32(cpu, SPAWN_SET_ROOM) != 0x9421FFF0u || mem_read32(cpu, SPAWN_REGISTER) != 0x9421FFF0u ||
-        mem_read32(cpu, 0x80041868u) != 0x4BFEF9B5u || mem_read32(cpu, 0x800418CCu) != 0x481B444Du) {
+    // The init's layout is the same on the USA disc (offsets from it).
+    const u32 init = ed_at(SPAWN_INIT);
+    const u32 room = init != 0u ? mem_read32(cpu, init + 0x44u) : 0u;
+    if (!g_sanity_found || init == 0u || mem_read32(cpu, init) != 0x9421FFF0u ||
+        mem_read32(cpu, init + 0x28u) != 0x907F0010u || (room >> 16) != 0x806Du ||
+        mem_read32(cpu, init + 0x48u) != 0x907F002Cu || !ed_code_is(cpu, SPAWN_CREATE, 0x9421FFE0u) ||
+        !ed_code_is(cpu, SPAWN_SET_ROOM, 0x9421FFF0u) || !ed_code_is(cpu, SPAWN_REGISTER, 0x9421FFF0u) ||
+        !ed_code_is(cpu, SPAWN_ADD, 0x9421FFF0u) || !ed_code_is(cpu, 0x80041868u, 0x4BFEF9B5u) ||
+        !ed_code_is(cpu, 0x800418CCu, 0x481B444Du)) {
         fprintf(stderr, "[debug] the game's spawn not found: no Spawn enemy\n");
         return;
     }

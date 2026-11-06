@@ -5058,105 +5058,170 @@ static void install_msl_memory_hle(CPUState* cpu) {
             found_memcpy, found_memset, found_forward);
 }
 
-// --- The USA disc ------------------------------------------------------------
-// The features below (insanity, the controller's sounds and light bar, the
-// debug menu) name the game's code and data at PAL (GEDP01) addresses. The USA
-// disc (GEDE01) has the same code elsewhere: each address is listed with the
-// USA's, found by the function that holds it (the decomp's map, placed on the
-// PAL disc by tools/symbols.py) and the same instructions round it, checked
-// word for word, or the data by its content; where an instruction differs (a
-// small-data offset, a call's distance) the USA's word is listed too, and the
-// small-data variables read directly (r13 - offset) have the USA's offsets.
-// On any other disc nothing is known: ed_at gives 0, so each feature's own
-// checks fail and it stays off.
+// --- The other discs ----------------------------------------------------------
+// The host's features name the game's code and data at PAL (GEDP01) addresses.
+// The USA (GEDE01), Japanese (GEDJ01) and Korean (GEDW01) discs have the same
+// code elsewhere: each address is listed with theirs, found by the function
+// that holds it (the decomp's map, placed on each disc by tools/symbols.py)
+// and the same instructions round it, checked word for word, or the data by
+// its content, the small-data variables by the instructions that use them;
+// where an instruction a check expects differs (a small-data offset, a call's
+// distance) the disc's word is listed too. On any other disc nothing is
+// known: ed_at gives 0, so each feature's own checks fail and it stays off.
 typedef struct {
-    u32 pal, usa;
-} EdPair;
+    u32 pal, usa, jpn, kor;
+} EdDisc;
 
-static const EdPair kUsaAddresses[] = {
-    // Insanity: the request setter (stw r3, mode(r13); blr), the mode table
-    // and the screens' start, the test mode, the roll, the main loop's take
-    // of a request, sanity level, the player's effect record.
-    {0x80018728u, 0x8001D91Cu}, {0x80018734u, 0x8001D928u}, {0x80018738u, 0x8001D92Cu},
-    {0x80018808u, 0x8001D9FCu}, {0x8001880Cu, 0x8001DA00u},
-    // Debug displays: the stamina meter's draw (lwz r0, meter(r13); cmpwi; beq; bl).
-    {0x80028314u, 0x8002B668u}, {0x80028318u, 0x8002B66Cu}, {0x80028320u, 0x8002B674u},
-    // Spawn enemy: the area loader's calls.
-    {0x8003121Cu, 0x80034708u}, {0x80040E94u, 0x80043F44u}, {0x80041868u, 0x80044918u},
-    {0x800418CCu, 0x8004497Cu},
-    // Invincible's hits on body parts: the part damage and its caller's return.
-    {0x800623B0u, 0x8006534Cu}, {0x80062E34u, 0x80065DD0u}, {0x80062E38u, 0x80065DD4u},
-    {0x80068EA8u, 0x8006BE44u}, {0x800697C0u, 0x8006C75Cu}, {0x800697ECu, 0x8006C788u},
-    {0x80069844u, 0x8006C7E0u}, {0x8006A4A8u, 0x8006D444u}, {0x8006DB70u, 0x80070AD8u},
-    {0x8006DB80u, 0x80070AE8u},
-    // The controller's sounds: the stream start's callers (the bl, its return).
-    {0x800ABEB4u, 0x800AE844u}, {0x800ABEB8u, 0x800AE848u},
-    {0x80112D98u, 0x8011A79Cu},
-    // The widescreen option's toggle in the game's options menu.
-    {0x80116CE8u, 0x8011DC24u},
-    // Unlimited ammo: the count setter and the item's data helper.
-    {0x80150814u, 0x801578ACu}, {0x80150818u, 0x801578B0u}, {0x80150820u, 0x801578B8u},
-    {0x80150990u, 0x80157A28u},
-    {0x80164F30u, 0x8016C0A0u}, {0x80164F34u, 0x8016C0A4u}, {0x80165174u, 0x8016C38Cu},
-    {0x80165178u, 0x8016C390u}, {0x801A4884u, 0x801B05E8u},
-    // The light bar: the player's cast and the spell's alignment.
-    {0x801C54C0u, 0x801D1318u}, {0x801C7A98u, 0x801D38E8u},
-    {0x801DCB58u, 0x801E8328u},
-    // The player's light: its load, the lights' channels, the set-up's calls.
-    {0x801E54BCu, 0x801F0CB0u}, {0x801E58C8u, 0x801F10BCu}, {0x801E58FCu, 0x801F10F0u},
-    {0x801F2D84u, 0x801FE63Cu}, {0x801F2D8Cu, 0x801FE644u}, {0x801F2D98u, 0x801FE650u},
-    {0x801F2DB0u, 0x801FE668u}, {0x801F5D18u, 0x802015A4u}, {0x801F6310u, 0x80201B9Cu},
-    {0x801F64C8u, 0x80201D54u}, {0x801F8FD8u, 0x80204844u},
-    {0x80238810u, 0x80238908u}, {0x8024DFC8u, 0x8024A2B8u}, {0x8060546Cu, 0x8063F00Cu},
-    // The debug displays' words (small data beside the widescreen option,
-    // 632 bytes on, as it and the meter's word are).
-    {0x8061F358u, 0x8064CB30u}, {0x8061F35Cu, 0x8064CB34u}, {0x8061F364u, 0x8064CB3Cu},
-    {0x8061F36Cu, 0x8064CB44u}, {0x8061F370u, 0x8064CB48u}, {0x8061F37Cu, 0x8064CB54u},
-    {0x8061F394u, 0x8064CB6Cu}, {0x8061F3B4u, 0x8064CB8Cu}, {0x8061F3D0u, 0x8064CBA8u},
-    {0x8061F3D4u, 0x8064CBACu}, {0x8061F3D8u, 0x8064CBB0u}, {0x8061F3DCu, 0x8064CBB4u},
+static const EdDisc kDiscAddresses[] = {
+    {0x80018728u, 0x8001D91Cu, 0x80018664u, 0x8001865Cu},
+    {0x80018734u, 0x8001D928u, 0x80018670u, 0x80018668u},
+    {0x80018738u, 0x8001D92Cu, 0x80018674u, 0x8001866Cu},
+    {0x80018808u, 0x8001D9FCu, 0x80018744u, 0x8001873Cu},
+    {0x8001880Cu, 0x8001DA00u, 0x80018748u, 0x80018740u},
+    {0x80028314u, 0x8002B668u, 0x80027D38u, 0x80027C3Cu},
+    {0x80028318u, 0x8002B66Cu, 0x80027D3Cu, 0x80027C40u},
+    {0x80028320u, 0x8002B674u, 0x80027D44u, 0x80027C48u},
+    {0x8003121Cu, 0x80034708u, 0x80030C40u, 0x80030B44u},
+    {0x800354F8u, 0x800389E0u, 0x80034F38u, 0x80034E3Cu},
+    {0x80040E94u, 0x80043F44u, 0x800407E0u, 0x800406E4u},
+    {0x80041868u, 0x80044918u, 0x800411B4u, 0x800410B8u},
+    {0x800418CCu, 0x8004497Cu, 0x80041218u, 0x8004111Cu},
+    {0x800623B0u, 0x8006534Cu, 0x80061D5Cu, 0x80061C68u},
+    {0x80062E34u, 0x80065DD0u, 0x800627E0u, 0x800626ECu},
+    {0x80062E38u, 0x80065DD4u, 0x800627E4u, 0x800626F0u},
+    {0x80068EA8u, 0x8006BE44u, 0x80068854u, 0x80068760u},
+    {0x800697C0u, 0x8006C75Cu, 0x8006916Cu, 0x80069078u},
+    {0x800697ECu, 0x8006C788u, 0x80069198u, 0x800690A4u},
+    {0x80069844u, 0x8006C7E0u, 0x800691F0u, 0x800690FCu},
+    {0x8006A4A8u, 0x8006D444u, 0x80069E54u, 0x80069D60u},
+    {0x8006DB70u, 0x80070AD8u, 0x8006D4FCu, 0x8006D408u},
+    {0x8006DB80u, 0x80070AE8u, 0x8006D50Cu, 0x8006D418u},
+    {0x800ABEB4u, 0x800AE844u, 0x800AB494u, 0x800AB3A4u},
+    {0x800ABEB8u, 0x800AE848u, 0x800AB498u, 0x800AB3A8u},
+    {0x800E5A14u, 0x800E7950u, 0x800E4DF8u, 0x800E4D08u},
+    {0x80111078u, 0x80118AC4u, 0x801116A4u, 0x801115F0u},
+    {0x80111234u, 0x80118C78u, 0x80111860u, 0x801117ACu},
+    {0x80112D98u, 0x8011A79Cu, 0x801133C4u, 0x80113310u},
+    {0x80116470u, 0x00000000u, 0x801169E0u, 0x8011692Cu},
+    {0x80116CE8u, 0x8011DC24u, 0x80117258u, 0x801171A0u},
+    {0x801188D0u, 0x8011F770u, 0x80118E40u, 0x80118D88u},
+    {0x8011CA04u, 0x801237F0u, 0x8011CF60u, 0x8011CEA8u},
+    {0x80123F70u, 0x8012AB2Cu, 0x801244C0u, 0x80124408u},
+    {0x8012A89Cu, 0x80131458u, 0x8012ADECu, 0x8012AD34u},
+    {0x80130684u, 0x80137178u, 0x80130CA8u, 0x80130BF0u},
+    {0x801388CCu, 0x8013F3C0u, 0x80138EF0u, 0x80138E34u},
+    {0x80150814u, 0x801578ACu, 0x80150E38u, 0x8014FBBCu},
+    {0x80150818u, 0x801578B0u, 0x80150E3Cu, 0x8014FBC0u},
+    {0x80150820u, 0x801578B8u, 0x80150E44u, 0x8014FBC8u},
+    {0x80150990u, 0x80157A28u, 0x80150FB4u, 0x8014FD38u},
+    {0x80164F30u, 0x8016C0A0u, 0x80165554u, 0x801642D8u},
+    {0x80164F34u, 0x8016C0A4u, 0x80165558u, 0x801642DCu},
+    {0x80165174u, 0x8016C38Cu, 0x80165798u, 0x8016451Cu},
+    {0x80165178u, 0x8016C390u, 0x8016579Cu, 0x80164520u},
+    {0x801A294Cu, 0x801AE6B0u, 0x801A2EFCu, 0x80218090u},
+    {0x801A4884u, 0x801B05E8u, 0x801A4E34u, 0x80219FC8u},
+    {0x801C54C0u, 0x801D1318u, 0x801C5A70u, 0x8019F94Cu},
+    {0x801C7A98u, 0x801D38E8u, 0x801C8048u, 0x801A1F24u},
+    {0x801D41D8u, 0x801DFFD0u, 0x801D4788u, 0x801AE664u},
+    {0x801DCB58u, 0x801E8328u, 0x801DD51Cu, 0x801B73C0u},
+    {0x801E4C1Cu, 0x801F0430u, 0x801E5580u, 0x801BF454u},
+    {0x801E54BCu, 0x801F0CB0u, 0x801E5DD8u, 0x801BFCD4u},
+    {0x801E58C8u, 0x801F10BCu, 0x801E61E4u, 0x801C00E0u},
+    {0x801E58FCu, 0x801F10F0u, 0x801E6218u, 0x801C0114u},
+    {0x801E9920u, 0x801F50ECu, 0x801EA1B8u, 0x801C40FCu},
+    {0x801ECCE0u, 0x801F8598u, 0x801ED5C4u, 0x801C7460u},
+    {0x801F2D84u, 0x801FE63Cu, 0x801F3668u, 0x801CD504u},
+    {0x801F2D8Cu, 0x801FE644u, 0x801F3670u, 0x801CD50Cu},
+    {0x801F2D98u, 0x801FE650u, 0x801F367Cu, 0x801CD518u},
+    {0x801F2DB0u, 0x801FE668u, 0x801F3694u, 0x801CD530u},
+    {0x801F5D18u, 0x802015A4u, 0x801F65FCu, 0x801D0494u},
+    {0x801F6310u, 0x80201B9Cu, 0x801F6BF4u, 0x801D0A8Cu},
+    {0x801F6344u, 0x80201BD0u, 0x801F6C28u, 0x801D0AC0u},
+    {0x801F64C8u, 0x80201D54u, 0x801F6DACu, 0x801D0C44u},
+    {0x801F64FCu, 0x80201D88u, 0x801F6DE0u, 0x801D0C78u},
+    {0x801F8FD8u, 0x80204844u, 0x801F98BCu, 0x801D3754u},
+    {0x80238810u, 0x80238908u, 0x80239130u, 0x80238570u},
+    {0x8024DFC8u, 0x8024A2B8u, 0x8024A7E8u, 0x80249388u},
+    {0x805DB410u, 0x8060B430u, 0x805C8970u, 0x805EEAD0u},
+    {0x8060546Cu, 0x8063F00Cu, 0x805F568Cu, 0x805D37ACu},
+    {0x8061F358u, 0x8064CB30u, 0x8060F4F8u, 0x8060E058u},
+    {0x8061F35Cu, 0x8064CB34u, 0x8060F4FCu, 0x8060E05Cu},
+    {0x8061F364u, 0x8064CB3Cu, 0x8060F504u, 0x8060E064u},
+    {0x8061F36Cu, 0x8064CB44u, 0x8060F50Cu, 0x8060E06Cu},
+    {0x8061F370u, 0x8064CB48u, 0x8060F510u, 0x8060E070u},
+    {0x8061F37Cu, 0x8064CB54u, 0x8060F51Cu, 0x8060E07Cu},
+    {0x8061F394u, 0x8064CB6Cu, 0x8060F534u, 0x8060E094u},
+    {0x8061F3B4u, 0x8064CB8Cu, 0x8060F550u, 0x8060E0B0u},
+    {0x8061F3D0u, 0x8064CBA8u, 0x8060F56Cu, 0x8060E0CCu},
+    {0x8061F3D4u, 0x8064CBACu, 0x8060F570u, 0x8060E0D0u},
+    {0x8061F3D8u, 0x8064CBB0u, 0x8060F574u, 0x8060E0D4u},
+    {0x8061F3DCu, 0x8064CBB4u, 0x8060F578u, 0x8060E0D8u},
 };
 
-// The words the checks expect that differ on the USA disc, by PAL address.
-static const EdPair kUsaWords[] = {
-    {0x80018734u, 0x806D9C68u}, {0x80018738u, 0x808D9CA4u}, {0x80018808u, 0x906D9CA4u},
-    {0x80028314u, 0x800DA230u}, {0x80041868u, 0x4BFEFDF1u}, {0x800418CCu, 0x481BCC29u},
-    {0x800697ECu, 0x80CD9F54u}, {0x80069844u, 0x800DA240u}, {0x8006DB80u, 0x3883A2B8u},
-    {0x800ABEB4u, 0x48101DA5u}, {0x80164F30u, 0x48044549u}, {0x80165174u, 0x4804425Du},
-    {0x801F2D84u, 0x3C608064u}, {0x801F2D8Cu, 0x3863F00Cu},
+// The words the checks expect that differ (0: the PAL word), by PAL address.
+static const EdDisc kDiscWords[] = {
+    {0x80018734u, 0x806D9C68u, 0x806D9900u, 0x806D9900u},
+    {0x80018738u, 0x808D9CA4u, 0x808D9934u, 0x808D9934u},
+    {0x80018808u, 0x906D9CA4u, 0x906D9934u, 0x906D9934u},
+    {0x80028314u, 0x800DA230u, 0x800D9F34u, 0x800D9F34u},
+    {0x80041868u, 0x4BFEFDF1u, 0x4BFEFA8Du, 0x4BFEFA8Du},
+    {0x800418CCu, 0x481BCC29u, 0x481B53E5u, 0x4818F379u},
+    {0x800697ECu, 0x80CD9F54u, 0x80CD9BFCu, 0x80CD9BFCu},
+    {0x80069844u, 0x800DA240u, 0x800D9F44u, 0x800D9F44u},
+    {0x8006DB80u, 0x3883A2B8u, 0x3883A7E8u, 0x38839388u},
+    {0x800ABEB4u, 0x48101DA5u, 0x480F99A1u, 0x4816EC25u},
+    {0x80165174u, 0x4804425Du, 0x4803F69Du, 0x480B5AADu},
+    {0x801F2D84u, 0x3C608064u, 0x3C60805Fu, 0x3C60805Du},
+    {0x801F2D8Cu, 0x3863F00Cu, 0x3863568Cu, 0x386337ACu},
 };
 
-// The small-data variables read at r13 - offset: PAL's, the USA's.
-static const EdPair kUsaSmallData[] = {
-    {24140u, 23380u},  // "This isn't happening!" asked for
-    {24244u, 23480u},  // the mode queued after loading
-    {24632u, 24000u},  // the insanity test mode
-    {25476u, 24748u},  // the insanity effect records
-    {26188u, 25436u},  // the mode asked for
-    {26240u, 25496u},  // the game's mode
-    {26244u, 25500u},  // the mode to go back to
+// The small-data variables read at r13 - offset.
+static const EdDisc kDiscSmallData[] = {
+    {24140u, 23380u, 24268u, 24276u},
+    {24244u, 23480u, 24372u, 24380u},
+    {24632u, 24000u, 24764u, 24764u},
+    {25476u, 24748u, 25604u, 25604u},
+    {26188u, 25436u, 26316u, 26316u},
+    {26240u, 25496u, 26368u, 26368u},
+    {26244u, 25500u, 26372u, 26372u},
 };
 
 static bool ed_is(const char* id) { return strcmp(ED_GAME_ID, id) == 0; }
 
-static u32 ed_pair(const EdPair* pairs, size_t n, u32 pal, u32 fallback) {
+// The column of the tables this disc reads (0 PAL, -1 none known).
+static int ed_column(void) {
+    static int column = -2;
+    if (column == -2)
+        column = ed_is("GEDP01") ? 0 : ed_is("GEDE01") ? 1 : ed_is("GEDJ01") ? 2 : ed_is("GEDW01") ? 3 : -1;
+    return column;
+}
+
+static u32 ed_pick(const EdDisc* row, int column) {
+    return column == 1 ? row->usa : column == 2 ? row->jpn : column == 3 ? row->kor : row->pal;
+}
+
+static const EdDisc* ed_row(const EdDisc* rows, size_t n, u32 pal) {
     for (size_t i = 0; i < n; i++)
-        if (pairs[i].pal == pal)
-            return pairs[i].usa;
-    return fallback;
+        if (rows[i].pal == pal)
+            return &rows[i];
+    return NULL;
 }
 
 // This disc's address for a PAL one (0: not known here).
 static u32 ed_at(u32 pal) {
-    if (ed_is("GEDP01"))
-        return pal;
-    if (ed_is("GEDE01"))
-        return ed_pair(kUsaAddresses, sizeof kUsaAddresses / sizeof kUsaAddresses[0], pal, 0u);
-    return 0u;
+    const int column = ed_column();
+    if (column <= 0)
+        return column == 0 ? pal : 0u;
+    const EdDisc* row = ed_row(kDiscAddresses, sizeof kDiscAddresses / sizeof kDiscAddresses[0], pal);
+    return row != NULL ? ed_pick(row, column) : 0u;
 }
 
 // The word a check expects at a PAL address, as this disc has it.
 static u32 ed_word(u32 pal, u32 word) {
-    return ed_is("GEDE01") ? ed_pair(kUsaWords, sizeof kUsaWords / sizeof kUsaWords[0], pal, word) : word;
+    const int column = ed_column();
+    const EdDisc* row = column > 0 ? ed_row(kDiscWords, sizeof kDiscWords / sizeof kDiscWords[0], pal) : NULL;
+    const u32 here = row != NULL ? ed_pick(row, column) : 0u;
+    return here != 0u ? here : word;
 }
 
 // The instruction a PAL address holds there is at this disc's address (false
@@ -5168,9 +5233,10 @@ static bool ed_code_is(CPUState* cpu, u32 pal, u32 word) {
 
 // A small-data variable's offset below r13, as this disc has it.
 static u32 ed_sda(u32 pal_offset) {
-    return ed_is("GEDE01")
-               ? ed_pair(kUsaSmallData, sizeof kUsaSmallData / sizeof kUsaSmallData[0], pal_offset, pal_offset)
-               : pal_offset;
+    const int column = ed_column();
+    const EdDisc* row =
+        column > 0 ? ed_row(kDiscSmallData, sizeof kDiscSmallData / sizeof kDiscSmallData[0], pal_offset) : NULL;
+    return row != NULL ? ed_pick(row, column) : pal_offset;
 }
 
 // The prologue's book shows a photo of Alex that the game makes by copying a
@@ -5200,7 +5266,7 @@ static void install_xfb_reader_sync(CPUState* cpu) {
         return;
     static const u32 kHead[] = {0x9421FFC0u, 0x7C0802A6u, 0x90010044u, 0xBF010020u,
                                 0x7C982378u, 0x7C7B1B78u, 0x3B800000u};
-    const u32 address = strcmp(ED_GAME_ID, "GEDP01") == 0 ? 0x801E9920u : 0x801F50ECu;
+    const u32 address = ed_at(0x801E9920u);
     HleDispatchEntry* entry = hle_dispatch_entry(address);
     if (entry == NULL || entry->notify != NULL || !code_matches(cpu, address, kHead, 7)) {
         fprintf(stderr, "[hle] XFB reader not found at 0x%08X: the book's photo may lag\n",
@@ -5435,7 +5501,7 @@ static u32 bl_target(CPUState* cpu, u32 at) {
 static void find_book(CPUState* cpu, u32 toggle) {
     const u32 load = bl_target(cpu, toggle + 16u), copy = bl_target(cpu, toggle + 24u);
     const u32 keep = mem_read32(cpu, toggle + 20u);
-    const u32 open = 0x80111078u, frame = 0x80111234u;
+    const u32 open = ed_at(0x80111078u), frame = ed_at(0x80111234u);
     const u32 kind_load = mem_read32(cpu, open + 0x114u);
     const u32 setup = bl_target(cpu, open + 0x140u);
     HleDispatchEntry* load_entry = hle_dispatch_entry(load);
@@ -5467,9 +5533,8 @@ static void find_book(CPUState* cpu, u32 toggle) {
 }
 
 static void find_widescreen_option(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
     // The camera, before C_MTXPerspective: lwz r0, flag(r13) ... cmpwi r0, 1.
-    const u32 camera = pal ? 0x801E4C1Cu : 0x801F0430u;
+    const u32 camera = ed_at(0x801E4C1Cu);
     const u32 load = mem_read32(cpu, camera);
     bool compared = false;
     for (u32 k = 1; k <= 4u && !compared; k++)
@@ -5482,13 +5547,14 @@ static void find_widescreen_option(CPUState* cpu) {
         return;
     }
     g_widescreen_offset = (s16)(load & 0xFFFFu);
-    if (!pal) {
+    // The toggle (lwz r0, flag; lwz r3, language; xori r0, r0, 1; stw r0, flag
+    // on the PAL, Japanese and Korean discs), its menu function and the state
+    // word the function reads first. The USA's reads the book by file.
+    const u32 toggle = ed_at(0x80116CE8u), menu = ed_at(0x80116470u);
+    if (toggle != 0u && (mem_read32(cpu, toggle + 4u) >> 16) != 0x806Du) {
         find_book_by_file(cpu);
         return;
     }
-    // PAL: the toggle (lwz r0, flag; lwz r3, ...; xori r0, r0, 1; stw r0, flag),
-    // its menu function and the state word the function reads first.
-    const u32 toggle = 0x80116CE8u, menu = 0x80116470u;
     const u32 state_load = mem_read32(cpu, menu + 0x20u);
     HleDispatchEntry* entry = hle_dispatch_entry(menu);
     if (mem_read32(cpu, toggle) != load || (mem_read32(cpu, toggle + 4u) >> 16) != 0x806Du ||
@@ -5706,8 +5772,7 @@ static void hle_camera_fade(CPUState* cpu) {
 // The fade function (PAL, USA) and its controllers, from its own code:
 // lis r5,hi; lis r4,hi; ...; addi r0,r5,target; ...; addi r4,r4,eye.
 static void find_camera_fade(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 fn = pal ? 0x8011CA04u : 0x801237F0u;
+    const u32 fn = ed_at(0x8011CA04u);
     const u32 lis5 = mem_read32(cpu, fn + 0x4Cu), lis4 = mem_read32(cpu, fn + 0x50u);
     const u32 add_target = mem_read32(cpu, fn + 0x58u), add_eye = mem_read32(cpu, fn + 0x64u);
     HleDispatchEntry* entry = hle_dispatch_entry(fn);
@@ -5882,8 +5947,7 @@ static void find_bone_matrix(CPUState* cpu) {
 // at r13 + offset that a small function compares its argument with:
 // or r29,r3,r3; li r3,2; bl ...; lwz r0,offset(r13); or r31,r3,r3; cmplw r29,r0.
 static void find_player(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 at = (pal ? 0x80123F70u : 0x8012AB2Cu) + 0x18u;
+    const u32 at = (ed_at(0x80123F70u)) + 0x18u;
     static const u32 kHead[] = {0x7C7D1B78u, 0x38600002u};
     const u32 load = mem_read32(cpu, at + 12u);
     if (!code_matches(cpu, at, kHead, 2) || (mem_read32(cpu, at + 8u) & 0xFC000003u) != 0x48000001u ||
@@ -5896,10 +5960,10 @@ static void find_player(CPUState* cpu) {
     camera_set_player_offset(g_camera_player_offset);
     // The collision functions (PAL, USA), each starting stwu r1,-n(r1), and
     // the offset's getter (addi r3,r3,612; blr).
-    g_collide_world = pal ? 0x80123F70u : 0x8012AB2Cu;
-    g_collide_segment = pal ? 0x801388CCu : 0x8013F3C0u;
-    g_collide_test = pal ? 0x80130684u : 0x80137178u;
-    const u32 offset_getter = pal ? 0x801188D0u : 0x8011F770u;
+    g_collide_world = ed_at(0x80123F70u);
+    g_collide_segment = ed_at(0x801388CCu);
+    g_collide_test = ed_at(0x80130684u);
+    const u32 offset_getter = ed_at(0x801188D0u);
     const u32 fns[] = {g_collide_world, g_collide_segment, g_collide_test};
     for (int i = 0; i < 4; i++)
         if (i == 3 ? mem_read32(cpu, offset_getter) != 0x38630264u : (mem_read32(cpu, fns[i]) >> 16) != 0x9421u) {
@@ -5999,11 +6063,10 @@ static void find_finish_queue(CPUState* cpu) {
 }
 
 static void find_camera(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 from = pal ? 0x801E4C1Cu : 0x801F0430u;
+    const u32 from = ed_at(0x801E4C1Cu);
     const u32 look_at = sdk_symbol_address("C_MTXLookAt");
-    // The camera's matrix is at +0x18C in its object on PAL, +0x1C8 on USA.
-    const u32 kArgs[] = {0x7F84E378u, pal ? 0x387F018Cu : 0x387F01C8u, 0x38A10018u, 0x38DC000Cu};
+    // The camera's matrix is at +0x18C in its object (+0x1C8 on the USA disc).
+    const u32 kArgs[] = {0x7F84E378u, ed_is("GEDE01") ? 0x387F01C8u : 0x387F018Cu, 0x38A10018u, 0x38DC000Cu};
     HleDispatchEntry* entry = hle_dispatch_entry(look_at);
     for (u32 at = from; at < from + 0x200u && entry != NULL; at += 4u) {
         const u32 bl = mem_read32(cpu, at + 16u);
@@ -6027,9 +6090,8 @@ static void find_camera(CPUState* cpu) {
 // The pause menu's flag and render-state depth (game_menu_open), from the one
 // setter of the flag (flag = r3 != 0) and the reset of the depth to 0.
 static void find_game_menu(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 setter = pal ? 0x800E5A14u : 0x800E7950u;
-    const u32 reset = pal ? 0x801ECCE0u : 0x801F8598u;
+    const u32 setter = ed_at(0x800E5A14u);
+    const u32 reset = ed_at(0x801ECCE0u);
     static const u32 kSetter[] = {0x7C0300D0u, 0x7C001B78u, 0x54000FFEu};  // neg, or, srwi
     const u32 flag_store = mem_read32(cpu, setter + 12u);  // stw r0, flag(r13)
     const u32 depth_store = mem_read32(cpu, reset + 4u);   // stw r0, depth(r13)
@@ -6048,9 +6110,8 @@ static void find_game_menu(CPUState* cpu) {
 // object's address (lis r4; lis r3; addi r4, r4) and sets one of its flags
 // (li r0, 1).
 static void find_letterbox(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 getter = pal ? 0x8012A89Cu : 0x80131458u;
-    const u32 at = pal ? 0x801D41D8u : 0x801DFFD0u;
+    const u32 getter = ed_at(0x8012A89Cu);
+    const u32 at = ed_at(0x801D41D8u);
     const u32 load = mem_read32(cpu, getter);
     const u32 high = mem_read32(cpu, at);
     const u32 low = mem_read32(cpu, at + 8u);
@@ -6244,8 +6305,7 @@ static void log_light_load(CPUState* cpu) {
 // r31, health(r30)); and the search for the player's character: lwz r0,
 // 52(r3); cmplw r0, r31.
 static void find_health_setter(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 fn = pal ? 0x801F64FCu : 0x80201D88u;
+    const u32 fn = ed_at(0x801F64FCu);
     const u32 load = mem_read32(cpu, fn + 0x18u);
     const u32 bl = mem_read32(cpu, fn + 0x24u);
     const u32 set = fn + 0x24u + (u32)(((s32)(bl << 6)) >> 6 & ~3);
@@ -6980,9 +7040,8 @@ static void log_set_stat(CPUState* cpu) {
 // each stat's store follows the block's load (lwz r3, block(r31); sth r28,
 // stat(r3)), and the clamp before them asks the game's maximum (bl most).
 static void find_sanity(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 fn = pal ? 0x800354F8u : 0x800389E0u;
-    const u32 search = pal ? 0x801F6344u : 0x80201BD0u;
+    const u32 fn = ed_at(0x800354F8u);
+    const u32 search = ed_at(0x801F6344u);
     const u32 actor_bl = mem_read32(cpu, fn + 0x30u);
     const u32 actor = fn + 0x30u + (u32)(((s32)(actor_bl << 6)) >> 6 & ~3);
     const u32 block = mem_read32(cpu, fn + 0x1FCu), store = mem_read32(cpu, fn + 0x200u);
@@ -7448,9 +7507,8 @@ static bool callback_pending(u32 address, s32 result) {
 // saved before reads waited for their callbacks hold slots marked in flight
 // with no read anywhere. Clear the mark: the slot reads again, or closes.
 static void unstick_disc_streams(CPUState* cpu) {
-    const bool pal = strcmp(ED_GAME_ID, "GEDP01") == 0;
-    const u32 callback = pal ? 0x801A294Cu : 0x801AE6B0u;
-    const u32 slots = pal ? 0x805DB410u : 0x8060B430u;
+    const u32 callback = ed_at(0x801A294Cu);
+    const u32 slots = ed_at(0x805DB410u);
     // The callback's start, ending in lis/addi of the slot table.
     const u32 head[] = {0x9421FFF0u, 0x7C0802A6u, 0x90010014u, 0x93E1000Cu, 0x38A00000u,
                         0x3C600000u | ((slots + 0x8000u) >> 16),

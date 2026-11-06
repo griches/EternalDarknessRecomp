@@ -93,12 +93,14 @@ def sig_hash(ws):
     return hashlib.blake2b(struct.pack(f">{len(ws)}I", *ws), digest_size=8).hexdigest()
 
 
-def function_hashes(words, addr, size):
+def function_hashes(words, addr, size, short=False):
+    """(head, full) hashes; a short function (2-7 words, short=True) has no
+    head, only its full hash, too common to place on its own."""
     n = size // 4
-    if n < SIG_HEAD or any(addr + 4 * i not in words for i in range(n)):
+    if n < (2 if short else SIG_HEAD) or any(addr + 4 * i not in words for i in range(n)):
         return None
     ws = [masked(words[addr + 4 * i]) for i in range(n)]
-    return sig_hash(ws[:SIG_HEAD]), sig_hash(ws)
+    return (sig_hash(ws[:SIG_HEAD]) if n >= SIG_HEAD else "-"), sig_hash(ws)
 
 
 def read_signatures(sigs_path):
@@ -117,7 +119,7 @@ def by_signature(usa, words, placed, sigs):
     tools/mksigs.py) matches once."""
     heads = collections.defaultdict(list)
     for name, (size, head, full) in sigs.items():
-        if name not in placed:
+        if name not in placed and head != "-":
             heads[head].append((name, size, full))
     hits = collections.defaultdict(list)
     for a in sorted(words):
@@ -155,6 +157,34 @@ def fill_gaps(usa, mapped):
     return out
 
 
+def place_short(usa, words, mapped, sigs):
+    """Short functions (no head signature) beside a placed one: where the USA
+    distance from the placed function before (or after) them lands on their
+    signature."""
+    at = {n: p for n, _a, p in mapped}
+    taken = set(at.values())
+    order = [(a, n) for a, _s, n in usa]
+    out = []
+    for i, (a, n) in enumerate(order):
+        if n in at or n not in sigs or sigs[n][1] != "-":
+            continue
+        size, _head, full = sigs[n]
+        for step in (-1, 1):
+            j = i + step
+            while 0 <= j < len(order) and order[j][1] not in at:
+                j += step
+            if not 0 <= j < len(order):
+                continue
+            here = at[order[j][1]] + (a - order[j][0])
+            h = function_hashes(words, here, size, short=True)
+            if here not in taken and h is not None and h[1] == full:
+                out.append((n, a, here))
+                at[n] = here
+                taken.add(here)
+                break
+    return out
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
@@ -188,8 +218,10 @@ def main():
             mapped = sorted(found + confirmed, key=lambda r: r[1])
             gaps = fill_gaps(usa, mapped)
             mapped = sorted(mapped + gaps, key=lambda r: r[1])
+            short = place_short(usa, words, mapped, sigs)
+            mapped = sorted(mapped + short, key=lambda r: r[1])
             print(f"symbols.py: {len(found)} placed by signature, {len(confirmed)} more by tracking "
-                  f"(signature agrees), {len(gaps)} between placed ones")
+                  f"(signature agrees), {len(gaps)} between placed ones, {len(short)} short ones beside them")
 
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "symbols.tsv"), "w") as f:

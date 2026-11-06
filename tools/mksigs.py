@@ -7,8 +7,8 @@ immediates): no code, only hashes. tools/symbols.py places functions on builds
 too different for its shift tracking (the Japanese and Korean discs) by them.
 
 usage: mksigs.py <symbols.txt> <USA main.dol> <out signatures.txt>
-writes one line per function: name, size, hash of its first 8 masked words,
-hash of all of them.
+writes one line per function: name, size, hash of its first 8 masked words
+("-" for a function of 2-7 words), hash of all of them.
 """
 import sys
 
@@ -28,7 +28,7 @@ def main():
         if not m:
             continue
         name, addr, size = m.group(1), int(m.group(2), 16), int(m.group(3), 16)
-        hashes = function_hashes(words, addr, size)
+        hashes = function_hashes(words, addr, size) or function_hashes(words, addr, size, short=True)
         if hashes is not None:
             rows.append(f"{name} {size:x} {hashes[0]} {hashes[1]}")
     with open(out_path, "w") as f:

@@ -5058,6 +5058,121 @@ static void install_msl_memory_hle(CPUState* cpu) {
             found_memcpy, found_memset, found_forward);
 }
 
+// --- The USA disc ------------------------------------------------------------
+// The features below (insanity, the controller's sounds and light bar, the
+// debug menu) name the game's code and data at PAL (GEDP01) addresses. The USA
+// disc (GEDE01) has the same code elsewhere: each address is listed with the
+// USA's, found by the function that holds it (the decomp's map, placed on the
+// PAL disc by tools/symbols.py) and the same instructions round it, checked
+// word for word, or the data by its content; where an instruction differs (a
+// small-data offset, a call's distance) the USA's word is listed too, and the
+// small-data variables read directly (r13 - offset) have the USA's offsets.
+// On any other disc nothing is known: ed_at gives 0, so each feature's own
+// checks fail and it stays off.
+typedef struct {
+    u32 pal, usa;
+} EdPair;
+
+static const EdPair kUsaAddresses[] = {
+    // Insanity: the request setter (stw r3, mode(r13); blr), the mode table
+    // and the screens' start, the test mode, the roll, the main loop's take
+    // of a request, sanity level, the player's effect record.
+    {0x80018728u, 0x8001D91Cu}, {0x80018734u, 0x8001D928u}, {0x80018738u, 0x8001D92Cu},
+    {0x80018808u, 0x8001D9FCu}, {0x8001880Cu, 0x8001DA00u},
+    // Debug displays: the stamina meter's draw (lwz r0, meter(r13); cmpwi; beq; bl).
+    {0x80028314u, 0x8002B668u}, {0x80028318u, 0x8002B66Cu}, {0x80028320u, 0x8002B674u},
+    // Spawn enemy: the area loader's calls.
+    {0x8003121Cu, 0x80034708u}, {0x80040E94u, 0x80043F44u}, {0x80041868u, 0x80044918u},
+    {0x800418CCu, 0x8004497Cu},
+    // Invincible's hits on body parts: the part damage and its caller's return.
+    {0x800623B0u, 0x8006534Cu}, {0x80062E34u, 0x80065DD0u}, {0x80062E38u, 0x80065DD4u},
+    {0x80068EA8u, 0x8006BE44u}, {0x800697C0u, 0x8006C75Cu}, {0x800697ECu, 0x8006C788u},
+    {0x80069844u, 0x8006C7E0u}, {0x8006A4A8u, 0x8006D444u}, {0x8006DB70u, 0x80070AD8u},
+    {0x8006DB80u, 0x80070AE8u},
+    // The controller's sounds: the stream start's callers (the bl, its return).
+    {0x800ABEB4u, 0x800AE844u}, {0x800ABEB8u, 0x800AE848u},
+    {0x80112D98u, 0x8011A79Cu},
+    // The widescreen option's toggle in the game's options menu.
+    {0x80116CE8u, 0x8011DC24u},
+    // Unlimited ammo: the count setter and the item's data helper.
+    {0x80150814u, 0x801578ACu}, {0x80150818u, 0x801578B0u}, {0x80150820u, 0x801578B8u},
+    {0x80150990u, 0x80157A28u},
+    {0x80164F30u, 0x8016C0A0u}, {0x80164F34u, 0x8016C0A4u}, {0x80165174u, 0x8016C38Cu},
+    {0x80165178u, 0x8016C390u}, {0x801A4884u, 0x801B05E8u},
+    // The light bar: the player's cast and the spell's alignment.
+    {0x801C54C0u, 0x801D1318u}, {0x801C7A98u, 0x801D38E8u},
+    {0x801DCB58u, 0x801E8328u},
+    // The player's light: its load, the lights' channels, the set-up's calls.
+    {0x801E54BCu, 0x801F0CB0u}, {0x801E58C8u, 0x801F10BCu}, {0x801E58FCu, 0x801F10F0u},
+    {0x801F2D84u, 0x801FE63Cu}, {0x801F2D8Cu, 0x801FE644u}, {0x801F2D98u, 0x801FE650u},
+    {0x801F2DB0u, 0x801FE668u}, {0x801F5D18u, 0x802015A4u}, {0x801F6310u, 0x80201B9Cu},
+    {0x801F64C8u, 0x80201D54u}, {0x801F8FD8u, 0x80204844u},
+    {0x80238810u, 0x80238908u}, {0x8024DFC8u, 0x8024A2B8u}, {0x8060546Cu, 0x8063F00Cu},
+    // The debug displays' words (small data beside the widescreen option,
+    // 632 bytes on, as it and the meter's word are).
+    {0x8061F358u, 0x8064CB30u}, {0x8061F35Cu, 0x8064CB34u}, {0x8061F364u, 0x8064CB3Cu},
+    {0x8061F36Cu, 0x8064CB44u}, {0x8061F370u, 0x8064CB48u}, {0x8061F37Cu, 0x8064CB54u},
+    {0x8061F394u, 0x8064CB6Cu}, {0x8061F3B4u, 0x8064CB8Cu}, {0x8061F3D0u, 0x8064CBA8u},
+    {0x8061F3D4u, 0x8064CBACu}, {0x8061F3D8u, 0x8064CBB0u}, {0x8061F3DCu, 0x8064CBB4u},
+};
+
+// The words the checks expect that differ on the USA disc, by PAL address.
+static const EdPair kUsaWords[] = {
+    {0x80018734u, 0x806D9C68u}, {0x80018738u, 0x808D9CA4u}, {0x80018808u, 0x906D9CA4u},
+    {0x80028314u, 0x800DA230u}, {0x80041868u, 0x4BFEFDF1u}, {0x800418CCu, 0x481BCC29u},
+    {0x800697ECu, 0x80CD9F54u}, {0x80069844u, 0x800DA240u}, {0x8006DB80u, 0x3883A2B8u},
+    {0x800ABEB4u, 0x48101DA5u}, {0x80164F30u, 0x48044549u}, {0x80165174u, 0x4804425Du},
+    {0x801F2D84u, 0x3C608064u}, {0x801F2D8Cu, 0x3863F00Cu},
+};
+
+// The small-data variables read at r13 - offset: PAL's, the USA's.
+static const EdPair kUsaSmallData[] = {
+    {24140u, 23380u},  // "This isn't happening!" asked for
+    {24244u, 23480u},  // the mode queued after loading
+    {24632u, 24000u},  // the insanity test mode
+    {25476u, 24748u},  // the insanity effect records
+    {26188u, 25436u},  // the mode asked for
+    {26240u, 25496u},  // the game's mode
+    {26244u, 25500u},  // the mode to go back to
+};
+
+static bool ed_is(const char* id) { return strcmp(ED_GAME_ID, id) == 0; }
+
+static u32 ed_pair(const EdPair* pairs, size_t n, u32 pal, u32 fallback) {
+    for (size_t i = 0; i < n; i++)
+        if (pairs[i].pal == pal)
+            return pairs[i].usa;
+    return fallback;
+}
+
+// This disc's address for a PAL one (0: not known here).
+static u32 ed_at(u32 pal) {
+    if (ed_is("GEDP01"))
+        return pal;
+    if (ed_is("GEDE01"))
+        return ed_pair(kUsaAddresses, sizeof kUsaAddresses / sizeof kUsaAddresses[0], pal, 0u);
+    return 0u;
+}
+
+// The word a check expects at a PAL address, as this disc has it.
+static u32 ed_word(u32 pal, u32 word) {
+    return ed_is("GEDE01") ? ed_pair(kUsaWords, sizeof kUsaWords / sizeof kUsaWords[0], pal, word) : word;
+}
+
+// The instruction a PAL address holds there is at this disc's address (false
+// when the address is not known here).
+static bool ed_code_is(CPUState* cpu, u32 pal, u32 word) {
+    const u32 at = ed_at(pal);
+    return at != 0u && mem_read32(cpu, at) == ed_word(pal, word);
+}
+
+// A small-data variable's offset below r13, as this disc has it.
+static u32 ed_sda(u32 pal_offset) {
+    return ed_is("GEDE01")
+               ? ed_pair(kUsaSmallData, sizeof kUsaSmallData / sizeof kUsaSmallData[0], pal_offset, pal_offset)
+               : pal_offset;
+}
+
 // The prologue's book shows a photo of Alex that the game makes by copying a
 // frame to an XFB and reading it back on the CPU (fn_801F50EC in the USA
 // decomp: YUYV to a texture, r3 = the XFB). Our copies reach RAM a frame or
@@ -5140,8 +5255,13 @@ static struct {
     s32 menu_kind_offset;      // and 3 while the menu holds the book
     int loaded;                // the word as the book was last loaded, -1 unknown
     bool active;
-    u32 stage;                 // 1 in load, 2 in copy
+    u32 stage;                 // 1 in load, 2 in copy; by file: 10 buffer, 11 read
     bool copy_after;
+    // USA: the toggle reads the book's file itself (by_file): the buffer
+    // getter, the reader (path, ARAM address, size, buffer, size), the two
+    // files and where it goes; the toggle's copy returns to toggle_return.
+    bool by_file;
+    u32 buffer, read, wide_path, narrow_path, aram, size, toggle_return;
     u32 resume;                // the menu function, entered at the end
     HleSavedContext saved;     // its arguments and return address
 } g_book = {.loaded = -1};
@@ -5170,8 +5290,13 @@ static void book_check(CPUState* cpu, u32 function, bool menu_up) {
             widescreen_word(cpu) ? "16:9" : "4:3", g_book.copy_after ? " (menu open)" : "");
     g_hle_passthrough = false;
     g_hle_tail_call = true;
-    cpu->gpr[3] = mem_read32(cpu, sda + (u32)g_book.language_offset);
     cpu->lr = HLE_BOOK_RETURN;
+    if (g_book.by_file) {
+        g_book.stage = 10u;
+        cpu->pc = g_book.buffer;
+        return;
+    }
+    cpu->gpr[3] = mem_read32(cpu, sda + (u32)g_book.language_offset);
     cpu->pc = g_book.load;
 }
 
@@ -5186,9 +5311,26 @@ static void hle_book_menu_frame(CPUState* cpu) {
 static bool continue_book_reload(CPUState* cpu) {
     if (!g_book.active)
         return false;
-    if (g_book.stage == 1u) {
-        mem_write32(cpu, cpu->gpr[13] + (u32)g_book.size_offset, cpu->gpr[3]);
+    if (g_book.stage == 10u) {
+        // By file: the toggle's read, with the buffer just had.
+        const u32 buffer = cpu->gpr[3];
+        cpu->gpr[3] = widescreen_word(cpu) ? g_book.wide_path : g_book.narrow_path;
+        cpu->gpr[4] = g_book.aram;
+        cpu->gpr[5] = g_book.size;
+        cpu->gpr[6] = buffer;
+        cpu->gpr[7] = g_book.size;
+        g_book.stage = 11u;
+        cpu->lr = HLE_BOOK_RETURN;
+        cpu->pc = g_book.read;
+        return true;
+    }
+    if (g_book.stage == 11u)
         g_book.loaded = widescreen_word(cpu);
+    if (g_book.stage == 1u || (g_book.stage == 11u && g_book.copy_after)) {
+        if (g_book.stage == 1u) {
+            mem_write32(cpu, cpu->gpr[13] + (u32)g_book.size_offset, cpu->gpr[3]);
+            g_book.loaded = widescreen_word(cpu);
+        }
         if (g_book.copy_after) {
             g_book.stage = 2u;
             cpu->lr = HLE_BOOK_RETURN;
@@ -5208,6 +5350,73 @@ static bool continue_book_reload(CPUState* cpu) {
     cpu->pc = g_book.resume;
     g_book.active = false;
     return true;
+}
+
+static u32 bl_target(CPUState* cpu, u32 at);
+
+// USA: the toggle reads the book's file itself. lwz r0, flag(r13); xori r0,
+// r0, 1; cmpwi r0, 1; stw r0, flag(r13); bne narrow; then for each shape bl
+// buffer, the path, the ARAM address and size (lis/addi), bl read(path, aram,
+// size, buffer, size); then bl copy. The menu's start and frame are the Tome
+// mode's (3) in the mode table, as on PAL.
+static void notify_book_read(CPUState* cpu) {
+    if (cpu->gpr[3] == g_book.wide_path)
+        g_book.loaded = 1;
+    else if (cpu->gpr[3] == g_book.narrow_path)
+        g_book.loaded = 0;
+}
+
+static void notify_book_copy(CPUState* cpu) {
+    if (cpu->lr == g_book.toggle_return)
+        g_options_toggle_calls = g_options_toggle_calls + 1u;
+}
+
+static u32 lis_addi(CPUState* cpu, u32 lis_at, u32 addi_at) {
+    const u32 hi = mem_read32(cpu, lis_at), lo = mem_read32(cpu, addi_at);
+    if ((hi >> 26) != 15u || (lo >> 26) != 14u)
+        return 0u;
+    return ((hi & 0xFFFFu) << 16) + (u32)(s32)(s16)(lo & 0xFFFFu);
+}
+
+static void find_book_by_file(CPUState* cpu) {
+    const u32 toggle = ed_at(0x80116CE8u), table = ed_at(0x80238810u);
+    const u32 flag = 0x800D0000u | ((u32)g_widescreen_offset & 0xFFFFu);
+    const bool shape = toggle != 0u && table != 0u && mem_read32(cpu, toggle) == flag &&
+                       mem_read32(cpu, toggle + 4u) == 0x68000001u && mem_read32(cpu, toggle + 8u) == 0x2C000001u &&
+                       mem_read32(cpu, toggle + 12u) == (0x900D0000u | (flag & 0xFFFFu));
+    const u32 buffer = shape ? bl_target(cpu, toggle + 0x14u) : 0u, read = shape ? bl_target(cpu, toggle + 0x38u) : 0u;
+    const u32 copy = shape ? bl_target(cpu, toggle + 0x68u) : 0u;
+    const u32 open = shape ? mem_read32(cpu, table + 3u * 8u) : 0u, frame = shape ? mem_read32(cpu, table + 3u * 8u + 4u) : 0u;
+    HleDispatchEntry* read_entry = read != 0u ? hle_dispatch_entry(read) : NULL;
+    HleDispatchEntry* copy_entry = copy != 0u ? hle_dispatch_entry(copy) : NULL;
+    HleDispatchEntry* open_entry = open != 0u ? hle_dispatch_entry(open) : NULL;
+    HleDispatchEntry* frame_entry = frame != 0u ? hle_dispatch_entry(frame) : NULL;
+    if (!shape || buffer == 0u || read == 0u || copy == 0u || bl_target(cpu, toggle + 0x40u) != buffer ||
+        bl_target(cpu, toggle + 0x64u) != read || read_entry == NULL || read_entry->notify != NULL ||
+        copy_entry == NULL || copy_entry->notify != NULL || open_entry == NULL || open_entry->intercept != NULL ||
+        frame_entry == NULL || frame_entry->intercept != NULL || mem_read32(cpu, open) != 0x9421FFF0u ||
+        mem_read32(cpu, frame) != 0x9421FFE0u) {
+        fprintf(stderr, "[widescreen] the options menu's toggle not found: the launcher sets it\n");
+        return;
+    }
+    g_book.by_file = true;
+    g_book.buffer = buffer;
+    g_book.read = read;
+    g_book.copy = copy;
+    g_book.wide_path = lis_addi(cpu, toggle + 0x18u, toggle + 0x28u);
+    g_book.narrow_path = lis_addi(cpu, toggle + 0x44u, toggle + 0x54u);
+    g_book.size = lis_addi(cpu, toggle + 0x1Cu, toggle + 0x2Cu);
+    g_book.aram = lis_addi(cpu, toggle + 0x24u, toggle + 0x34u);
+    g_book.toggle_return = toggle + 0x6Cu;
+    g_book.menu_open = open;
+    g_book.menu_frame = frame;
+    g_book.menu_kind_offset = -(s32)ed_sda(26240u);  // the game's mode
+    g_book.loaded = -1;
+    g_book.active = false;
+    read_entry->notify = notify_book_read;
+    copy_entry->notify = notify_book_copy;
+    open_entry->intercept = hle_book_menu_open;
+    frame_entry->intercept = hle_book_menu_frame;
 }
 
 static u32 bl_target(CPUState* cpu, u32 at) {
@@ -5273,8 +5482,10 @@ static void find_widescreen_option(CPUState* cpu) {
         return;
     }
     g_widescreen_offset = (s16)(load & 0xFFFFu);
-    if (!pal)
+    if (!pal) {
+        find_book_by_file(cpu);
         return;
+    }
     // PAL: the toggle (lwz r0, flag; lwz r3, ...; xori r0, r0, 1; stw r0, flag),
     // its menu function and the state word the function reads first.
     const u32 toggle = 0x80116CE8u, menu = 0x80116470u;
@@ -5934,119 +6145,6 @@ static void hle_set_health_inner(CPUState* cpu) {
         return;
     cpu->gpr[4] = 0u;
     fprintf(stderr, "[debug] one-hit kill: stats 0x%08X health %d -> 0 (the game set %d)\n", stats, health, wanted);
-}
-
-// --- The USA disc ------------------------------------------------------------
-// The features below (insanity, the controller's sounds and light bar, the
-// debug menu) name the game's code and data at PAL (GEDP01) addresses. The USA
-// disc (GEDE01) has the same code elsewhere: each address is listed with the
-// USA's, found by the function that holds it (the decomp's map, placed on the
-// PAL disc by tools/symbols.py) and the same instructions round it, checked
-// word for word, or the data by its content; where an instruction differs (a
-// small-data offset, a call's distance) the USA's word is listed too, and the
-// small-data variables read directly (r13 - offset) have the USA's offsets.
-// On any other disc nothing is known: ed_at gives 0, so each feature's own
-// checks fail and it stays off.
-typedef struct {
-    u32 pal, usa;
-} EdPair;
-
-static const EdPair kUsaAddresses[] = {
-    // Insanity: the request setter (stw r3, mode(r13); blr), the mode table
-    // and the screens' start, the test mode, the roll, the main loop's take
-    // of a request, sanity level, the player's effect record.
-    {0x80018728u, 0x8001D91Cu}, {0x80018734u, 0x8001D928u}, {0x80018738u, 0x8001D92Cu},
-    {0x80018808u, 0x8001D9FCu}, {0x8001880Cu, 0x8001DA00u},
-    // Debug displays: the stamina meter's draw (lwz r0, meter(r13); cmpwi; beq; bl).
-    {0x80028314u, 0x8002B668u}, {0x80028318u, 0x8002B66Cu}, {0x80028320u, 0x8002B674u},
-    // Spawn enemy: the area loader's calls.
-    {0x8003121Cu, 0x80034708u}, {0x80040E94u, 0x80043F44u}, {0x80041868u, 0x80044918u},
-    {0x800418CCu, 0x8004497Cu},
-    // Invincible's hits on body parts: the part damage and its caller's return.
-    {0x800623B0u, 0x8006534Cu}, {0x80062E34u, 0x80065DD0u}, {0x80062E38u, 0x80065DD4u},
-    {0x80068EA8u, 0x8006BE44u}, {0x800697C0u, 0x8006C75Cu}, {0x800697ECu, 0x8006C788u},
-    {0x80069844u, 0x8006C7E0u}, {0x8006A4A8u, 0x8006D444u}, {0x8006DB70u, 0x80070AD8u},
-    {0x8006DB80u, 0x80070AE8u},
-    // The controller's sounds: the stream start's callers (the bl, its return).
-    {0x800ABEB4u, 0x800AE844u}, {0x800ABEB8u, 0x800AE848u},
-    {0x80112D98u, 0x8011A79Cu},
-    // Unlimited ammo: the count setter and the item's data helper.
-    {0x80150814u, 0x801578ACu}, {0x80150818u, 0x801578B0u}, {0x80150820u, 0x801578B8u},
-    {0x80150990u, 0x80157A28u},
-    {0x80164F30u, 0x8016C0A0u}, {0x80164F34u, 0x8016C0A4u}, {0x80165174u, 0x8016C38Cu},
-    {0x80165178u, 0x8016C390u}, {0x801A4884u, 0x801B05E8u},
-    // The light bar: the player's cast and the spell's alignment.
-    {0x801C54C0u, 0x801D1318u}, {0x801C7A98u, 0x801D38E8u},
-    {0x801DCB58u, 0x801E8328u},
-    // The player's light: its load, the lights' channels, the set-up's calls.
-    {0x801E54BCu, 0x801F0CB0u}, {0x801E58C8u, 0x801F10BCu}, {0x801E58FCu, 0x801F10F0u},
-    {0x801F2D84u, 0x801FE63Cu}, {0x801F2D8Cu, 0x801FE644u}, {0x801F2D98u, 0x801FE650u},
-    {0x801F2DB0u, 0x801FE668u}, {0x801F5D18u, 0x802015A4u}, {0x801F6310u, 0x80201B9Cu},
-    {0x801F64C8u, 0x80201D54u}, {0x801F8FD8u, 0x80204844u},
-    {0x80238810u, 0x80238908u}, {0x8024DFC8u, 0x8024A2B8u}, {0x8060546Cu, 0x8063F00Cu},
-    // The debug displays' words (small data beside the widescreen option,
-    // 632 bytes on, as it and the meter's word are).
-    {0x8061F358u, 0x8064CB30u}, {0x8061F35Cu, 0x8064CB34u}, {0x8061F364u, 0x8064CB3Cu},
-    {0x8061F36Cu, 0x8064CB44u}, {0x8061F370u, 0x8064CB48u}, {0x8061F37Cu, 0x8064CB54u},
-    {0x8061F394u, 0x8064CB6Cu}, {0x8061F3B4u, 0x8064CB8Cu}, {0x8061F3D0u, 0x8064CBA8u},
-    {0x8061F3D4u, 0x8064CBACu}, {0x8061F3D8u, 0x8064CBB0u}, {0x8061F3DCu, 0x8064CBB4u},
-};
-
-// The words the checks expect that differ on the USA disc, by PAL address.
-static const EdPair kUsaWords[] = {
-    {0x80018734u, 0x806D9C68u}, {0x80018738u, 0x808D9CA4u}, {0x80018808u, 0x906D9CA4u},
-    {0x80028314u, 0x800DA230u}, {0x80041868u, 0x4BFEFDF1u}, {0x800418CCu, 0x481BCC29u},
-    {0x800697ECu, 0x80CD9F54u}, {0x80069844u, 0x800DA240u}, {0x8006DB80u, 0x3883A2B8u},
-    {0x800ABEB4u, 0x48101DA5u}, {0x80164F30u, 0x48044549u}, {0x80165174u, 0x4804425Du},
-    {0x801F2D84u, 0x3C608064u}, {0x801F2D8Cu, 0x3863F00Cu},
-};
-
-// The small-data variables read at r13 - offset: PAL's, the USA's.
-static const EdPair kUsaSmallData[] = {
-    {24140u, 23380u},  // "This isn't happening!" asked for
-    {24244u, 23480u},  // the mode queued after loading
-    {24632u, 24000u},  // the insanity test mode
-    {25476u, 24748u},  // the insanity effect records
-    {26188u, 25436u},  // the mode asked for
-    {26240u, 25496u},  // the game's mode
-    {26244u, 25500u},  // the mode to go back to
-};
-
-static bool ed_is(const char* id) { return strcmp(ED_GAME_ID, id) == 0; }
-
-static u32 ed_pair(const EdPair* pairs, size_t n, u32 pal, u32 fallback) {
-    for (size_t i = 0; i < n; i++)
-        if (pairs[i].pal == pal)
-            return pairs[i].usa;
-    return fallback;
-}
-
-// This disc's address for a PAL one (0: not known here).
-static u32 ed_at(u32 pal) {
-    if (ed_is("GEDP01"))
-        return pal;
-    if (ed_is("GEDE01"))
-        return ed_pair(kUsaAddresses, sizeof kUsaAddresses / sizeof kUsaAddresses[0], pal, 0u);
-    return 0u;
-}
-
-// The word a check expects at a PAL address, as this disc has it.
-static u32 ed_word(u32 pal, u32 word) {
-    return ed_is("GEDE01") ? ed_pair(kUsaWords, sizeof kUsaWords / sizeof kUsaWords[0], pal, word) : word;
-}
-
-// The instruction a PAL address holds there is at this disc's address (false
-// when the address is not known here).
-static bool ed_code_is(CPUState* cpu, u32 pal, u32 word) {
-    const u32 at = ed_at(pal);
-    return at != 0u && mem_read32(cpu, at) == ed_word(pal, word);
-}
-
-// A small-data variable's offset below r13, as this disc has it.
-static u32 ed_sda(u32 pal_offset) {
-    return ed_is("GEDE01")
-               ? ed_pair(kUsaSmallData, sizeof kUsaSmallData / sizeof kUsaSmallData[0], pal_offset, pal_offset)
-               : pal_offset;
 }
 
 // A hit's damage to one body part, fn(hit, hitter, base): the base, or three

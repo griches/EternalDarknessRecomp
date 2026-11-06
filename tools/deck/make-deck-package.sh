@@ -82,7 +82,7 @@ cmake -S "$SRC/.deps/DolRecomp" -B /tmp/pkg-dolrecomp -G Ninja -DCMAKE_BUILD_TYP
 ninja -C /tmp/pkg-dolrecomp dolrecomp > /dev/null
 cp /tmp/pkg-dolrecomp/dolrecomp "$OUT/.deps/DolRecomp/build/dolrecomp"
 for t in generate.py fix_generated.py symbols.py gamedata.py; do cp "$SRC/tools/$t" "$OUT/tools/"; done
-cp "$SRC/config/GEDE01/symbols.txt" "$OUT/config/GEDE01/"
+cp "$SRC/config/GEDE01/symbols.txt" "$SRC/config/GEDE01/signatures.txt" "$OUT/config/GEDE01/"
 
 # 6. Compiler, UI files, launcher script, licences.
 cp -r "$ZIGDIR" "$OUT/toolchain/zig"

@@ -1,9 +1,13 @@
 // Eternal Darkness.app's own program. The app holds no game: on the first
 // start it asks for the player's disc image, translates it (edprep, DolRecomp)
 // and builds the game from it with the bundled Zig, into
-// ~/Library/Application Support/Eternal Darkness, then starts the game there.
-// Later starts go straight to the game. Hold Option while starting to choose
-// another disc. Built by tools/mac/make-mac-app.sh.
+// ~/Library/Application Support/Eternal Darkness/game/<disc id>, then starts
+// the game there. Later starts go straight to the game. Each disc (European,
+// USA, Japanese, Korean) has a game of its own: the game's launcher offers the
+// other discs it finds, and choosing one starts this program again with it
+// (ED_SWITCH), which starts that disc's game, building it the first time.
+// Hold Option while starting to choose another disc. Built by
+// tools/mac/make-mac-app.sh.
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -22,8 +26,31 @@ static NSString* g_resources;   // Contents/Resources
 static NSString* g_frameworks;  // Contents/Frameworks
 static NSString* g_data;        // ~/Library/Application Support/Eternal Darkness
 static NSString* g_version;     // Contents/Resources/VERSION
+static NSString* g_handed_disc; // the disc the game's launcher handed back, if any
 
 static NSString* data_path(NSString* name) { return [g_data stringByAppendingPathComponent:name]; }
+
+// The disc's id (GEDP01...) from its header: a plain image, or a CISO's first
+// block (at 0x8000). Empty when it cannot be read.
+static NSString* disc_id(NSString* disc) {
+    const int fd = open(disc.fileSystemRepresentation, O_RDONLY);
+    if (fd < 0)
+        return @"";
+    char head[8] = {0};
+    const ssize_t got = pread(fd, head, 6, 0);
+    if (got == 6 && memcmp(head, "CISO", 4) == 0)
+        pread(fd, head, 6, 0x8000);
+    close(fd);
+    for (int i = 0; i < 6; i++)
+        if (head[i] < '0' || head[i] > 'Z')
+            return @"";
+    return [[NSString alloc] initWithBytes:head length:6 encoding:NSASCIIStringEncoding];
+}
+
+// Where a disc's game is built: game/<id>.
+static NSString* game_dir(NSString* disc) {
+    return data_path([@"game" stringByAppendingPathComponent:disc_id(disc)]);
+}
 static NSString* res_path(NSString* name) { return [g_resources stringByAppendingPathComponent:name]; }
 
 static NSString* read_text(NSString* path) {
@@ -69,8 +96,32 @@ static BOOL is_game_binary(NSString* path) {
 
 static BOOL game_ready(NSString* disc) {
     NSString* stamp = stamp_for(disc);
-    return stamp != nil && is_game_binary(data_path(@"game/EternalDarkness")) &&
-           [read_text(data_path(@"game/build.stamp")) isEqualToString:stamp];
+    NSString* dir = game_dir(disc);
+    return stamp != nil && disc_id(disc).length != 0 &&
+           is_game_binary([dir stringByAppendingPathComponent:@"EternalDarkness"]) &&
+           [read_text([dir stringByAppendingPathComponent:@"build.stamp"]) isEqualToString:stamp];
+}
+
+// Before games of their own per disc, the one game was in game/ itself: it
+// moves to game/<its disc's id> (the disc it was built from, in its stamp).
+static void move_old_game(void) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* old = data_path(@"game/EternalDarkness");
+    if (![fm fileExistsAtPath:old])
+        return;
+    NSString* stamp = read_text(data_path(@"game/build.stamp"));
+    NSString* disc = [stamp componentsSeparatedByString:@"\n"].firstObject;
+    NSString* id = disc.length != 0 ? disc_id(disc) : @"";
+    if (id.length == 0) {
+        for (NSString* name in @[ @"EternalDarkness", @"main.dol", @"libedhost.dylib", @"build.stamp" ])
+            [fm removeItemAtPath:[data_path(@"game") stringByAppendingPathComponent:name] error:nil];
+        return;
+    }
+    NSString* dir = data_path([@"game" stringByAppendingPathComponent:id]);
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    for (NSString* name in @[ @"EternalDarkness", @"main.dol", @"libedhost.dylib", @"build.stamp" ])
+        [fm moveItemAtPath:[data_path(@"game") stringByAppendingPathComponent:name]
+                    toPath:[dir stringByAppendingPathComponent:name] error:nil];
 }
 
 // Copy the app's menus, fonts and icons beside the game when the app changes.
@@ -99,12 +150,17 @@ static void start_game(NSString* disc) {
         close(log);
     }
     chdir(g_data.fileSystemRepresentation);
-    const char* exe = data_path(@"game/EternalDarkness").fileSystemRepresentation;
-    char* const argv[] = {(char*)exe, "game/main.dol", "--iso", (char*)disc.fileSystemRepresentation,
-                          "--max-blocks", "1000000000000000", NULL};
+    NSString* dir = game_dir(disc);
+    const char* exe = [dir stringByAppendingPathComponent:@"EternalDarkness"].fileSystemRepresentation;
+    NSString* dol = [[@"game" stringByAppendingPathComponent:disc_id(disc)] stringByAppendingPathComponent:@"main.dol"];
+    char* const argv[] = {(char*)exe, (char*)dol.fileSystemRepresentation, "--iso",
+                          (char*)disc.fileSystemRepresentation, "--max-blocks", "1000000000000000", NULL};
+    // Choosing another disc in the game's launcher comes back here with it.
+    setenv("ED_SWITCH", NSBundle.mainBundle.executablePath.fileSystemRepresentation, 1);
+    write_text(data_path(@"disc.txt"), disc);
     execv(exe, argv);
     fprintf(stderr, "could not start %s: %s\n", exe, strerror(errno));
-    [fm removeItemAtPath:data_path(@"game/build.stamp") error:nil];
+    [fm removeItemAtPath:[dir stringByAppendingPathComponent:@"build.stamp"] error:nil];
 }
 
 // --- building ---------------------------------------------------------------
@@ -161,7 +217,8 @@ static int run_tool(NSArray<NSString*>* args, NSDictionary<NSString*, NSString*>
     [fm removeItemAtPath:build error:nil];
     [fm createDirectoryAtPath:obj withIntermediateDirectories:YES attributes:nil error:nil];
     [fm createDirectoryAtPath:data_path(@"logs") withIntermediateDirectories:YES attributes:nil error:nil];
-    [fm createDirectoryAtPath:data_path(@"game") withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString* game = game_dir(disc);
+    [fm createDirectoryAtPath:game withIntermediateDirectories:YES attributes:nil error:nil];
     write_text(data_path(@"logs/build.log"), @"");
     const int jobs = cpu_count();
 
@@ -181,8 +238,8 @@ static int run_tool(NSArray<NSString*>* args, NSDictionary<NSString*, NSString*>
                                       self.progress(0.04, step);
                               });
     if (prep != 0)
-        return @"This disc image is not the European (GEDP01) or USA (GEDE01) Eternal "
-               @"Darkness disc, the ones supported, or it could not be read.";
+        return @"This disc image is not an Eternal Darkness disc (European GEDP01, USA "
+               @"GEDE01, Japanese GEDJ01 or Korean GEDW01), or it could not be read.";
     NSString* gameId = read_text([generated stringByAppendingPathComponent:@"game_id.txt"]);
 
     // 2. Compile: the chunks hot in play (profiled, tools/deck/hot-*.txt) at
@@ -295,23 +352,23 @@ static int run_tool(NSArray<NSString*>* args, NSDictionary<NSString*, NSString*>
     // 3. Link against the host library, beside which the game runs.
     self.progress(0.96, @"Linking…");
     NSMutableArray<NSString*>* link = [NSMutableArray arrayWithArray:@[
-        zig, @"cc", @"-target", @"aarch64-macos.13.0", @"-o", data_path(@"game/EternalDarkness.new")
+        zig, @"cc", @"-target", @"aarch64-macos.13.0", @"-o", [game stringByAppendingPathComponent:@"EternalDarkness.new"]
     ]];
     for (NSString* name in [fm contentsOfDirectoryAtPath:obj error:nil])
         [link addObject:[obj stringByAppendingPathComponent:name]];
     [link addObjectsFromArray:@[ [g_frameworks stringByAppendingPathComponent:@"libedhost.dylib"],
                                  @"-Wl,-rpath,@executable_path" ]];
-    if (run_tool(link, env, nil) != 0 || !is_game_binary(data_path(@"game/EternalDarkness.new")))
+    NSString* (^in_game)(NSString*) = ^(NSString* name) { return [game stringByAppendingPathComponent:name]; };
+    if (run_tool(link, env, nil) != 0 || !is_game_binary(in_game(@"EternalDarkness.new")))
         return @"Linking the game failed.";
-    [fm removeItemAtPath:data_path(@"game/libedhost.dylib") error:nil];
+    [fm removeItemAtPath:in_game(@"libedhost.dylib") error:nil];
     [fm copyItemAtPath:[g_frameworks stringByAppendingPathComponent:@"libedhost.dylib"]
-                toPath:data_path(@"game/libedhost.dylib") error:nil];
-    [fm removeItemAtPath:data_path(@"game/main.dol") error:nil];
-    [fm copyItemAtPath:[generated stringByAppendingPathComponent:@"main.dol"]
-                toPath:data_path(@"game/main.dol") error:nil];
-    [fm removeItemAtPath:data_path(@"game/EternalDarkness") error:nil];
-    [fm moveItemAtPath:data_path(@"game/EternalDarkness.new") toPath:data_path(@"game/EternalDarkness") error:nil];
-    write_text(data_path(@"game/build.stamp"), stamp_for(disc));
+                toPath:in_game(@"libedhost.dylib") error:nil];
+    [fm removeItemAtPath:in_game(@"main.dol") error:nil];
+    [fm copyItemAtPath:[generated stringByAppendingPathComponent:@"main.dol"] toPath:in_game(@"main.dol") error:nil];
+    [fm removeItemAtPath:in_game(@"EternalDarkness") error:nil];
+    [fm moveItemAtPath:in_game(@"EternalDarkness.new") toPath:in_game(@"EternalDarkness") error:nil];
+    write_text(in_game(@"build.stamp"), stamp_for(disc));
     // Neither the translated code nor Zig's cache (100 MB) is needed again.
     [fm removeItemAtPath:build error:nil];
     [fm removeItemAtPath:data_path(@"zig-cache") error:nil];
@@ -391,7 +448,7 @@ static int run_tool(NSArray<NSString*>* args, NSDictionary<NSString*, NSString*>
     [self label:@"Eternal Darkness: Sanity's Requiem" frame:NSMakeRect(30, 200, 500, 24)
            font:[NSFont boldSystemFontOfSize:17]];
     _text = [self label:@"This app holds no game. Drop your own disc image here (an .iso or .gcm "
-                        @"of the USA or European GameCube disc), or choose it.\n\nThe first start "
+                        @"of the European, USA, Japanese or Korean GameCube disc), or choose it.\n\nThe first start "
                         @"translates it and builds the game from it, which takes a minute or two. "
                         @"After that the game starts straight away."
                   frame:NSMakeRect(40, 100, 480, 90)
@@ -472,7 +529,7 @@ static int run_tool(NSArray<NSString*>* args, NSDictionary<NSString*, NSString*>
     [self makeWindow];
     // A disc chosen before, still where it was, and the game built from it.
     NSString* disc = read_text(data_path(@"disc.txt"));
-    const BOOL pick = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+    const BOOL pick = g_handed_disc == nil && (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
     if (!pick && disc.length != 0 && [NSFileManager.defaultManager fileExistsAtPath:disc]) {
         if (game_ready(disc))
             start_game(disc);
@@ -518,8 +575,15 @@ int main(int argc, const char* argv[]) {
         // One at a time: two builds in this folder delete each other's files.
         // The lock stays open into the game (exec keeps it), so a second start
         // while it runs stops here too.
-        const int lock = open(data_path(@".lock").fileSystemRepresentation, O_RDWR | O_CREAT, 0644);
-        if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        // Started again by the game (ED_SWITCH, another disc chosen): the lock
+        // is already this process's (exec kept it), on the descriptor named.
+        const char* held = getenv("ED_APP_LOCK_FD");
+        const int held_fd = held != NULL ? atoi(held) : -1;
+        const BOOL ours = held_fd > 2 && fcntl(held_fd, F_GETFD) != -1;
+        const int lock = ours ? held_fd : open(data_path(@".lock").fileSystemRepresentation, O_RDWR | O_CREAT, 0644);
+        if (lock >= 0)
+            setenv("ED_APP_LOCK_FD", [NSString stringWithFormat:@"%d", lock].UTF8String, 1);
+        if (!ours && lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) != 0) {
             [NSApplication sharedApplication];
             NSAlert* alert = [NSAlert new];
             alert.messageText = @"Eternal Darkness is already open.";
@@ -527,10 +591,16 @@ int main(int argc, const char* argv[]) {
             [alert runModal];
             return 0;
         }
+        move_old_game();
+        // A disc handed in (the game's launcher chose another): its game.
+        if (argc > 1 && argv[1][0] == '/' && [NSFileManager.defaultManager fileExistsAtPath:@(argv[1])]) {
+            write_text(data_path(@"disc.txt"), @(argv[1]));
+            g_handed_disc = @(argv[1]);
+        }
         // Straight to the game when it is built (no window at all).
         NSString* disc = read_text(data_path(@"disc.txt"));
         if (disc.length != 0 && game_ready(disc) &&
-            (NSEvent.modifierFlags & NSEventModifierFlagOption) == 0)
+            (g_handed_disc != nil || (NSEvent.modifierFlags & NSEventModifierFlagOption) == 0))
             start_game(disc);
         NSApplication* app = NSApplication.sharedApplication;
         app.activationPolicy = NSApplicationActivationPolicyRegular;

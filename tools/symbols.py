@@ -13,7 +13,6 @@ writes <out-dir>/sdk_symbols.inc (named functions, address-sorted) and
 <out-dir>/symbols.tsv (name, USA address, address in this DOL)
 """
 import collections
-import hashlib
 import os
 import re
 import struct
@@ -90,7 +89,11 @@ SIG_HEAD = 8
 
 
 def sig_hash(ws):
-    return hashlib.blake2b(struct.pack(f">{len(ws)}I", *ws), digest_size=8).hexdigest()
+    """FNV-1a, 64-bit, over the 32-bit words (edprep computes the same)."""
+    h = 0xCBF29CE484222325
+    for w in ws:
+        h = ((h ^ w) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
 
 
 def function_hashes(words, addr, size, short=False):
@@ -203,8 +206,8 @@ def main():
         # tracking also goes wrong: signatures first, tracking's places only
         # where a signature confirms them, then the short functions between
         # placed ones.
-        if len(mapped) < 0.75 * len(usa):
-            sigs = read_signatures(os.path.join(os.path.dirname(symbols_path), "signatures.txt"))
+        sigs = read_signatures(os.path.join(os.path.dirname(symbols_path), "signatures.txt"))
+        if sigs and len(mapped) < 0.75 * len(usa):
             found = by_signature(usa, words, {}, sigs)
             names = {n for n, _a, _p in found}
             taken = {p for _n, _a, p in found}

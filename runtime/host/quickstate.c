@@ -39,10 +39,23 @@
 
 #define QS_MAGIC "EDQSTATE"
 #define QS_VERSION 1u
-#define QS_DEFAULT_PATH "build/runs/quick.state"
+// Quick save (2 / 1) and the boot state: the European disc's where they
+// always were, every other disc's in a folder of its own (saves/GEDE01/...),
+// so one folder can hold the four discs' games.
+static const char* qs_disc_path(char* buf, size_t cap, const char* dir, const char* name) {
+    if (buf[0] == '\0') {
+        if (strcmp(ED_GAME_ID, "GEDP01") == 0)
+            snprintf(buf, cap, "%s/%s", dir, name);
+        else
+            snprintf(buf, cap, "%s/%s/%s", dir, ED_GAME_ID, name);
+    }
+    return buf;
+}
+static char g_qs_default_path[64], g_qs_boot_path[64];
+#define QS_DEFAULT_PATH qs_disc_path(g_qs_default_path, sizeof g_qs_default_path, "build/runs", "quick.state")
 // The machine as booted, before any boot load: the launcher's New game in a
 // running process loads it (quickstate_boot_path).
-#define QS_BOOT_PATH "saves/boot.state"
+#define QS_BOOT_PATH qs_disc_path(g_qs_boot_path, sizeof g_qs_boot_path, "saves", "boot.state")
 static bool g_boot_saved;
 #define QS_PAGE_SIZE 4096u
 #define QS_PAGE_END 0xFFFFFFFFu

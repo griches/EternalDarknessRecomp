@@ -3,7 +3,8 @@
 // tools/generate.py, fix_generated.py, symbols.py and gamedata.py, which it
 // must match byte for byte (tools/mac/check-edprep.sh compares them).
 //
-//   1. Read the disc header and check it is Eternal Darkness (GEDE01/GEDP01).
+//   1. Read the disc header and check it is Eternal Darkness (GEDP01, GEDE01,
+//      GEDJ01 or GEDW01).
 //   2. Extract main.dol (plain ISO/GCM, or a CISO).
 //   3. Translate main.dol with DolRecomp into <out>.
 //   4. Constant-time chunk dispatch in generated.h (fix_generated.py).
@@ -12,6 +13,7 @@
 //
 // usage: edprep <disc image> --out <dir> --dolrecomp <binary> --symbols <symbols.txt>
 //               [--jobs N]
+//        edprep --symbols-only <main.dol> --out <dir> --symbols <symbols.txt>  (steps 5-6)
 // Progress lines on stdout ("step N/6 ..."); errors on stderr, exit 1.
 
 #include <fcntl.h>
@@ -134,20 +136,17 @@ private:
     std::vector<std::optional<uint32_t>> index_;
 };
 
-// The discs supported: the European and the USA. The Japanese and Korean discs
-// are a later build whose code the runtime's features do not know yet.
-const std::map<std::string, std::string> kGameIds = {{"GEDP01", "Europe"}, {"GEDE01", "USA"}};
-const std::map<std::string, std::string> kNotYet = {{"GEDJ01", "Japanese"}, {"GEDW01", "Korean"}};
+// The discs supported: the European, the USA, the Japanese and the Korean.
+const std::map<std::string, std::string> kGameIds = {
+    {"GEDP01", "Europe"}, {"GEDE01", "USA"}, {"GEDJ01", "Japan"}, {"GEDW01", "Korea"}};
 
 std::string extract_dol(const fs::path& disc_path, const fs::path& out_path) {
     Disc disc(disc_path);
     const std::vector<uint8_t> id_bytes = disc.read(0, 6);
     const std::string game_id(id_bytes.begin(), id_bytes.end());
-    if (kNotYet.count(game_id) != 0)
-        fail(disc_path.string() + " is the " + kNotYet.at(game_id) + " disc (" + game_id +
-             "): only the European (GEDP01) and USA (GEDE01) discs are supported so far");
     if (kGameIds.count(game_id) == 0)
-        fail(disc_path.string() + " is " + game_id + ", not Eternal Darkness (GEDP01/GEDE01)");
+        fail(disc_path.string() + " is " + game_id +
+             ", not Eternal Darkness (GEDP01, GEDE01, GEDJ01 or GEDW01)");
     const uint32_t dol_off = be32(disc.read(0x420, 4).data());
     const std::vector<uint8_t> head = disc.read(dol_off, 0x100);
     if (head.size() < 0x100)
@@ -390,6 +389,175 @@ std::vector<Mapped> track(const std::vector<UsaSymbol>& usa, const TextWords& wo
     return out;
 }
 
+// Builds too different for tracking (the Japanese and Korean discs): the
+// signatures (symbols.py masked, sig_hash, function_hashes, by_signature,
+// fill_gaps, place_short), in the same order with the same ties.
+uint32_t masked(uint32_t w) {
+    const uint32_t op = w >> 26, ra = (w >> 16) & 31u;
+    if (op == 18)
+        return w & 0xFC000003u;
+    if (op == 16)
+        return w & 0xFFFF0003u;
+    if (op == 14 || op == 15 || op == 24 || op == 25)
+        return w & 0xFFFF0000u;
+    if (op >= 32 && op <= 55 && (ra == 0 || ra == 2 || ra == 13))
+        return w & 0xFFFF0000u;
+    return w;
+}
+
+constexpr size_t kSigHead = 8;
+
+std::string sig_hash(const std::vector<uint32_t>& ws, size_t n) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ ws[i]) * 0x100000001B3ull;
+    return hex(h, 16, false);
+}
+
+struct Signature {
+    int64_t size;
+    std::string head, full;
+};
+
+// (head, full); a short function (2-7 words) has head "-".
+std::optional<std::pair<std::string, std::string>> function_hashes(const TextWords& words, int64_t addr,
+                                                                   int64_t size, bool short_ok) {
+    const int64_t n = size / 4;
+    if (n < (short_ok ? 2 : static_cast<int64_t>(kSigHead)))
+        return std::nullopt;
+    std::vector<uint32_t> ws;
+    for (int64_t i = 0; i < n; i++) {
+        const auto w = words.get(addr + 4 * i);
+        if (!w)
+            return std::nullopt;
+        ws.push_back(masked(*w));
+    }
+    return std::make_pair(n >= static_cast<int64_t>(kSigHead) ? sig_hash(ws, kSigHead) : std::string("-"),
+                          sig_hash(ws, ws.size()));
+}
+
+std::map<std::string, Signature> read_signatures(const fs::path& path) {
+    std::map<std::string, Signature> sigs;
+    if (!fs::exists(path))
+        return sigs;
+    std::istringstream lines(read_file(path));
+    for (std::string line; std::getline(lines, line);) {
+        if (line.empty() || line[0] == '#')
+            continue;
+        std::istringstream f(line);
+        std::string name, size, head, full;
+        if (f >> name >> size >> head >> full)
+            sigs[name] = {static_cast<int64_t>(std::stoll(size, nullptr, 16)), head, full};
+    }
+    return sigs;
+}
+
+std::vector<Mapped> by_signature(const std::vector<UsaSymbol>& usa, const TextWords& words,
+                                 const std::map<std::string, Signature>& sigs,
+                                 const std::vector<uint32_t>& addresses) {
+    struct Entry {
+        std::string name;
+        int64_t size;
+        std::string full;
+    };
+    std::unordered_map<std::string, std::vector<Entry>> heads;
+    for (const auto& [name, s] : sigs)
+        if (s.head != "-")
+            heads[s.head].push_back({name, s.size, s.full});
+    std::map<std::string, std::vector<int64_t>> hits;
+    std::vector<uint32_t> ws(kSigHead);
+    for (const uint32_t a : addresses) {
+        if (!words.get(int64_t{a} + 4 * static_cast<int64_t>(kSigHead) - 4))
+            continue;
+        bool whole = true;
+        for (size_t i = 0; i < kSigHead && whole; i++) {
+            const auto w = words.get(int64_t{a} + 4 * static_cast<int64_t>(i));
+            whole = w.has_value();
+            ws[i] = whole ? masked(*w) : 0;
+        }
+        if (!whole)
+            continue;
+        const auto it = heads.find(sig_hash(ws, kSigHead));
+        if (it == heads.end())
+            continue;
+        for (const Entry& e : it->second) {
+            const auto h = function_hashes(words, a, e.size, false);
+            if (h && h->second == e.full)
+                hits[e.name].push_back(a);
+        }
+    }
+    std::set<int64_t> taken;
+    std::vector<Mapped> out;
+    for (const UsaSymbol& u : usa) {
+        const auto it = hits.find(u.name);
+        if (it != hits.end() && it->second.size() == 1 && !taken.count(it->second[0])) {
+            out.push_back({u.name, u.address, it->second[0]});
+            taken.insert(it->second[0]);
+        }
+    }
+    return out;
+}
+
+std::vector<Mapped> fill_gaps(const std::vector<UsaSymbol>& usa, const std::vector<Mapped>& mapped) {
+    std::map<std::string, int64_t> at;
+    for (const Mapped& m : mapped)
+        at[m.name] = m.here;
+    std::vector<Mapped> out;
+    std::optional<std::pair<int64_t, int64_t>> prev;
+    std::vector<std::pair<int64_t, std::string>> run;
+    for (const UsaSymbol& u : usa) {
+        const auto it = at.find(u.name);
+        if (it != at.end()) {
+            if (prev && !run.empty() && it->second - prev->second == u.address - prev->first)
+                for (const auto& [b, m] : run)
+                    out.push_back({m, b, prev->second + (b - prev->first)});
+            prev = std::make_pair(u.address, it->second);
+            run.clear();
+        } else {
+            run.emplace_back(u.address, u.name);
+        }
+    }
+    return out;
+}
+
+std::vector<Mapped> place_short(const std::vector<UsaSymbol>& usa, const TextWords& words,
+                                const std::vector<Mapped>& mapped,
+                                const std::map<std::string, Signature>& sigs) {
+    std::map<std::string, int64_t> at;
+    for (const Mapped& m : mapped)
+        at[m.name] = m.here;
+    std::set<int64_t> taken;
+    for (const auto& [n, p] : at)
+        taken.insert(p);
+    std::vector<Mapped> out;
+    for (size_t i = 0; i < usa.size(); i++) {
+        const std::string& n = usa[i].name;
+        const auto sig = sigs.find(n);
+        if (at.count(n) || sig == sigs.end() || sig->second.head != "-")
+            continue;
+        for (const int step : {-1, 1}) {
+            int64_t j = static_cast<int64_t>(i) + step;
+            while (j >= 0 && j < static_cast<int64_t>(usa.size()) && !at.count(usa[j].name))
+                j += step;
+            if (j < 0 || j >= static_cast<int64_t>(usa.size()))
+                continue;
+            const int64_t here = at[usa[j].name] + (usa[i].address - usa[j].address);
+            const auto h = function_hashes(words, here, sig->second.size, true);
+            if (!taken.count(here) && h && h->second == sig->second.full) {
+                out.push_back({n, usa[i].address, here});
+                at[n] = here;
+                taken.insert(here);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+void sort_by_usa(std::vector<Mapped>& v) {
+    std::stable_sort(v.begin(), v.end(), [](const Mapped& a, const Mapped& b) { return a.usa < b.usa; });
+}
+
 void make_symbols(const fs::path& symbols_path, const fs::path& dol_path,
                   const fs::path& out_dir) {
     const std::string dol = read_file(dol_path);
@@ -412,7 +580,41 @@ void make_symbols(const fs::path& symbols_path, const fs::path& dol_path,
         for (const UsaSymbol& u : usa)
             mapped.push_back({u.name, u.address, u.address});
     } else {
-        mapped = track(usa, TextWords(dol));
+        const TextWords words(dol);
+        mapped = track(usa, words);
+        const auto sigs = read_signatures(symbols_path.parent_path() / "signatures.txt");
+        if (!sigs.empty() && static_cast<double>(mapped.size()) < 0.75 * static_cast<double>(usa.size())) {
+            std::vector<uint32_t> addresses;
+            for (const DolSection& s : dol_sections(dol, 7))
+                for (uint32_t i = 0; i < s.size; i += 4)
+                    if (s.offset + i + 4 <= dol.size())
+                        addresses.push_back(s.address + i);
+            std::sort(addresses.begin(), addresses.end());
+            addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
+            std::vector<Mapped> found = by_signature(usa, words, sigs, addresses);
+            std::set<std::string> names;
+            std::set<int64_t> taken;
+            for (const Mapped& m : found) {
+                names.insert(m.name);
+                taken.insert(m.here);
+            }
+            for (const Mapped& m : mapped) {
+                const auto sig = sigs.find(m.name);
+                if (names.count(m.name) || taken.count(m.here) || sig == sigs.end())
+                    continue;
+                const auto h = function_hashes(words, m.here, sig->second.size, false);
+                if (h && h->second == sig->second.full)
+                    found.push_back(m);
+            }
+            sort_by_usa(found);
+            const std::vector<Mapped> gaps = fill_gaps(usa, found);
+            found.insert(found.end(), gaps.begin(), gaps.end());
+            sort_by_usa(found);
+            const std::vector<Mapped> shorts = place_short(usa, words, found, sigs);
+            found.insert(found.end(), shorts.begin(), shorts.end());
+            sort_by_usa(found);
+            mapped = std::move(found);
+        }
     }
 
     fs::create_directories(out_dir);
@@ -611,7 +813,7 @@ void make_game_data(const fs::path& dol_path, const fs::path& tsv_path,
 }  // namespace
 
 int main(int argc, char** argv) {
-    fs::path disc, out, dolrecomp, symbols;
+    fs::path disc, out, dolrecomp, symbols, symbols_only;
     unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -628,6 +830,8 @@ int main(int argc, char** argv) {
             dolrecomp = value();
         else if (a == "--symbols")
             symbols = value();
+        else if (a == "--symbols-only")  // testing: steps 5-6 only, on this main.dol into --out
+            symbols_only = value();
         else if (a == "--jobs")
             jobs = static_cast<unsigned>(std::max(1, std::atoi(value().c_str())));
         else if (disc.empty())
@@ -636,6 +840,16 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "edprep: unexpected argument %s\n", a.c_str());
             return 2;
         }
+    }
+    if (!symbols_only.empty() && !out.empty() && !symbols.empty()) {
+        try {
+            make_symbols(symbols, symbols_only, out);
+            make_game_data(symbols_only, out / "symbols.tsv", out / "game_data.h");
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "edprep: %s\n", e.what());
+            return 1;
+        }
+        return 0;
     }
     if (disc.empty() || out.empty() || dolrecomp.empty() || symbols.empty()) {
         std::fprintf(stderr,

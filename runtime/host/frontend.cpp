@@ -33,7 +33,10 @@
 
 #ifdef _WIN32
 #include <process.h>
+#else
+#include <unistd.h>
 #endif
+#include <cerrno>
 
 #include <algorithm>
 #include <array>
@@ -245,16 +248,44 @@ bool read_disc(const std::string& path, Disc* out) {
     return true;
 }
 
+// The discs the port supports.
+bool supported_disc(const std::string& id) {
+    return id == "GEDP01" || id == "GEDE01" || id == "GEDJ01" || id == "GEDW01";
+}
+
+// Each disc's game is a build of its own. ED_SWITCH, set by whatever started
+// this one (play.sh, the Mac app), names the program that starts the game for
+// a disc, given its path: choosing another region's disc hands over to it.
+const char* disc_switch() {
+    const char* s = std::getenv("ED_SWITCH");
+    return s != nullptr && s[0] != '\0' ? s : nullptr;
+}
+
+[[maybe_unused]] void switch_to_disc(const std::string& path) {
+#if defined(_WIN32) || defined(__PROSPERO__)
+    (void)path;
+#else
+    const char* program = disc_switch();
+    if (program == nullptr)
+        return;
+    std::fprintf(stderr, "[launcher] %s is another region's disc: starting its game (%s)\n", path.c_str(), program);
+    std::fflush(stderr);
+    char* const argv[] = {const_cast<char*>(program), const_cast<char*>(path.c_str()), nullptr};
+    execv(program, argv);
+    std::fprintf(stderr, "[launcher] could not start %s: %s\n", program, std::strerror(errno));
+#endif
+}
+
 std::vector<Disc> scan_discs(const char* default_iso) {
     std::vector<Disc> discs;
     auto add = [&](const std::string& path) {
         for (const Disc& d : discs)
             if (d.path == path)
                 return;
-        // Only the disc this build runs (the European disc is the one
-        // supported): another image in the folder is not offered at all.
+        // Eternal Darkness discs: this build's, and the other regions' when
+        // there is a way to switch to their game (disc_switch).
         Disc d;
-        if (read_disc(path, &d) && d.id == ed_game_id())
+        if (read_disc(path, &d) && (d.id == ed_game_id() || (supported_disc(d.id) && disc_switch() != nullptr)))
             discs.push_back(d);
     };
     if (default_iso != nullptr && default_iso[0] != '\0')
@@ -286,6 +317,7 @@ std::string region_name(const std::string& id) {
     case 'E': return "USA";
     case 'P': return "Europe";
     case 'J': return "Japan";
+    case 'W': return "Korea";
     default: return std::string("region ") + id[3];
     }
 }
@@ -342,7 +374,10 @@ std::string escape(const std::string& text) {
 std::string on_off(bool v) { return v ? "On" : "Off"; }
 
 std::string slot_path(int slot) {
-    return "saves/slot" + std::to_string(slot) + ".state";
+    // The European disc's slots where they always were; another disc's in a
+    // folder of its own, so the four discs' games keep their own slots.
+    const std::string dir = std::strcmp(ed_game_id(), "GEDP01") == 0 ? "saves/" : "saves/" + std::string(ed_game_id()) + "/";
+    return dir + "slot" + std::to_string(slot) + ".state";
 }
 
 bool slot_used(int slot) {
@@ -379,15 +414,19 @@ Row disc_row() {
         disc.value = "\u2039 " + disc.value + " \u203a";
     disc.note = d.path + "  |  " + d.id;
     if (d.id != ed_game_id())
-        disc.note = d.id + ": this build runs " + std::string(ed_game_id()) + " only.";
+        disc.note = disc_switch() != nullptr ? d.id + ": the " + region_name(d.id) + " game starts with it."
+                                             : d.id + ": this build runs " + std::string(ed_game_id()) + " only.";
     disc.change = [](int dir) {
         if (g_discs.size() > 1)
             cycle(g_disc, static_cast<int>(g_discs.size()), dir);
-        if (disc_playable()) {
+        if (disc_playable() || disc_switch() != nullptr) {
             snprintf(g_settings.disc, sizeof g_settings.disc, "%s",
                      g_discs[g_disc].path.c_str());
             settings_save();
         }
+        // Another region's disc: its own game, with its own saves.
+        if (!disc_playable() && disc_switch() != nullptr)
+            switch_to_disc(g_discs[g_disc].path);
     };
     return disc;
 }

@@ -60,7 +60,7 @@ mkdir -p "$C/MacOS" "$C/Frameworks" "$R/tools" "$R/sdk/runtime/host" "$R/sdk/inc
 cp "$OUT/obj/EternalDarkness" "$C/MacOS/EternalDarkness"
 cp "$B/libedhost.dylib" "$C/Frameworks/"
 cp "$OUT/obj/edprep" "$OUT/obj/dolrecomp/dolrecomp" "$R/tools/"
-cp "$SRC/config/GEDE01/symbols.txt" "$R/tools/"
+cp "$SRC/config/GEDE01/symbols.txt" "$SRC/config/GEDE01/signatures.txt" "$R/tools/"
 cp "$SRC"/tools/deck/hot-*.txt "$R/tools/"
 cp -R "$SRC/res" "$R/res"
 cp "$SRC/res/icon/AppIcon.icns" "$R/AppIcon.icns"

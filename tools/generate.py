@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Turn the user's Eternal Darkness disc image into recompiled C.
 
-  1. Read the disc header and check it is Eternal Darkness (GEDE01 or GEDP01).
+  1. Read the disc header and check it is Eternal Darkness (GEDP01, GEDE01,
+     GEDJ01 or GEDW01).
   2. Extract main.dol (plain ISO/GCM, or a CISO).
   3. Build DolRecomp if needed and translate main.dol into generated/.
   4. Apply the constant-time dispatch fix (tools/fix_generated.py).
@@ -24,10 +25,8 @@ from pathlib import Path
 from fix_generated import fix_generated_sources
 
 ROOT = Path(__file__).resolve().parent.parent
-# The discs supported: the European and the USA. The Japanese and Korean
-# discs are a later build whose code the runtime's features do not know yet.
-GAME_IDS = {b"GEDP01": "Europe", b"GEDE01": "USA"}
-NOT_YET = {b"GEDJ01": "Japanese", b"GEDW01": "Korean"}
+# The discs supported: the European, the USA, the Japanese and the Korean.
+GAME_IDS = {b"GEDP01": "Europe", b"GEDE01": "USA", b"GEDJ01": "Japan", b"GEDW01": "Korea"}
 
 
 class Disc:
@@ -67,11 +66,9 @@ class Disc:
 def extract_dol(disc_path, out_path):
     disc = Disc(disc_path)
     game_id = disc.read(0, 6)
-    if game_id in NOT_YET:
-        sys.exit(f"error: {disc_path} is the {NOT_YET[game_id]} disc ({game_id.decode()}): only the "
-                 "European (GEDP01) and USA (GEDE01) discs are supported so far")
     if game_id not in GAME_IDS:
-        sys.exit(f"error: {disc_path} is {game_id!r}, not Eternal Darkness (GEDP01/GEDE01)")
+        sys.exit(f"error: {disc_path} is {game_id!r}, not Eternal Darkness (GEDP01, GEDE01, GEDJ01 "
+                 "or GEDW01)")
     dol_off = struct.unpack(">I", disc.read(0x420, 4))[0]
     head = disc.read(dol_off, 0x100)
     offs = struct.unpack(">18I", head[0:72])

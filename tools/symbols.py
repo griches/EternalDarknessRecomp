@@ -13,6 +13,7 @@ writes <out-dir>/sdk_symbols.inc (named functions, address-sorted) and
 <out-dir>/symbols.tsv (name, USA address, address in this DOL)
 """
 import collections
+import hashlib
 import os
 import re
 import struct
@@ -70,6 +71,90 @@ def track(usa, words):
     return out
 
 
+def masked(w):
+    """An instruction with the fields that differ between builds cleared."""
+    op = w >> 26
+    if op == 18:  # b, bl
+        return w & 0xFC000003
+    if op == 16:  # bc
+        return w & 0xFFFF0003
+    ra = (w >> 16) & 31
+    if op in (14, 15, 24, 25):  # addi, lis, ori, oris: data addresses
+        return w & 0xFFFF0000
+    if 32 <= op <= 55 and ra in (0, 2, 13):  # loads/stores off r0 (with lis), r2, r13
+        return w & 0xFFFF0000
+    return w
+
+
+SIG_HEAD = 8
+
+
+def sig_hash(ws):
+    return hashlib.blake2b(struct.pack(f">{len(ws)}I", *ws), digest_size=8).hexdigest()
+
+
+def function_hashes(words, addr, size):
+    n = size // 4
+    if n < SIG_HEAD or any(addr + 4 * i not in words for i in range(n)):
+        return None
+    ws = [masked(words[addr + 4 * i]) for i in range(n)]
+    return sig_hash(ws[:SIG_HEAD]), sig_hash(ws)
+
+
+def read_signatures(sigs_path):
+    sigs = {}
+    if os.path.exists(sigs_path):
+        for line in open(sigs_path):
+            if line.startswith("#"):
+                continue
+            name, size, head, full = line.split()
+            sigs[name] = (int(size, 16), head, full)
+    return sigs
+
+
+def by_signature(usa, words, placed, sigs):
+    """Functions placed where their signature (config/GEDE01/signatures.txt,
+    tools/mksigs.py) matches once."""
+    heads = collections.defaultdict(list)
+    for name, (size, head, full) in sigs.items():
+        if name not in placed:
+            heads[head].append((name, size, full))
+    hits = collections.defaultdict(list)
+    for a in sorted(words):
+        if a + 4 * SIG_HEAD - 4 not in words:
+            continue
+        head = sig_hash([masked(words[a + 4 * i]) for i in range(SIG_HEAD)])
+        for name, size, full in heads.get(head, ()):
+            h = function_hashes(words, a, size)
+            if h is not None and h[1] == full:
+                hits[name].append(a)
+    taken = set(p for _n, _a, p in placed.values())
+    out = []
+    for a, _s, n in usa:
+        at = hits.get(n, [])
+        if len(at) == 1 and at[0] not in taken:
+            out.append((n, a, at[0]))
+            taken.add(at[0])
+    return out
+
+
+def fill_gaps(usa, mapped):
+    """Functions not placed between two that are, the same distance apart
+    here as in the USA build: at the same offsets between them."""
+    at = {n: p for n, _a, p in mapped}
+    out = []
+    prev = None  # (usa address, address here) of the last placed function
+    run = []
+    for a, _s, n in usa:
+        if n in at:
+            if prev is not None and run and at[n] - prev[1] == a - prev[0]:
+                out.extend((m, b, prev[1] + (b - prev[0])) for b, m in run)
+            prev, run = (a, at[n]), []
+        else:
+            run.append((a, n))
+    return out
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
@@ -81,7 +166,30 @@ def main():
     if len(dol) == USA_DOL_SIZE:
         mapped = [(n, a, a) for a, _s, n in usa]
     else:
-        mapped = track(usa, read_text_words(dol))
+        words = read_text_words(dol)
+        mapped = track(usa, words)
+        # A build too different for tracking (the Japanese and Korean discs,
+        # under three quarters placed; the European disc tracks 84%), where
+        # tracking also goes wrong: signatures first, tracking's places only
+        # where a signature confirms them, then the short functions between
+        # placed ones.
+        if len(mapped) < 0.75 * len(usa):
+            sigs = read_signatures(os.path.join(os.path.dirname(symbols_path), "signatures.txt"))
+            found = by_signature(usa, words, {}, sigs)
+            names = {n for n, _a, _p in found}
+            taken = {p for _n, _a, p in found}
+            confirmed = []
+            for n, a, p in mapped:
+                if n in names or p in taken or n not in sigs:
+                    continue
+                h = function_hashes(words, p, sigs[n][0])
+                if h is not None and h[1] == sigs[n][2]:
+                    confirmed.append((n, a, p))
+            mapped = sorted(found + confirmed, key=lambda r: r[1])
+            gaps = fill_gaps(usa, mapped)
+            mapped = sorted(mapped + gaps, key=lambda r: r[1])
+            print(f"symbols.py: {len(found)} placed by signature, {len(confirmed)} more by tracking "
+                  f"(signature agrees), {len(gaps)} between placed ones")
 
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "symbols.tsv"), "w") as f:

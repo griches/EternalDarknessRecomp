@@ -34,7 +34,7 @@ sound and music still come from the player's disc.
 | [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) | NCSA / MIT; Microsoft's licence for `dxil.dll` | Shader compiler Dawn uses for Direct3D 12 (the Windows folder only; `tools/win/licenses/`) |
 | Microsoft Visual C++ runtime | Visual Studio redistributable code | `msvcp140.dll`, `vcruntime140.dll` and friends beside the Windows game |
 | [Zig](https://ziglang.org) | MIT | The compiler the Mac app and Deck folder build the game with (those packages only) |
-| [Fira Sans](https://github.com/mozilla/Fira), [Alegreya SC](https://github.com/huertatipografica/Alegreya-SC), [IM Fell English](https://iginomarini.com/fell/), [La Belle Aurore](https://fonts.google.com/specimen/La+Belle+Aurore) | SIL Open Font Licence 1.1 | Menu fonts, and the Tome's handwriting on its controls page (`res/fonts/*-OFL.txt`) |
+| [Fira Sans](https://github.com/mozilla/Fira), [Alegreya SC](https://github.com/huertatipografica/Alegreya-SC), [IM Fell English](https://iginomarini.com/fell/), [La Belle Aurore](https://fonts.google.com/specimen/La+Belle+Aurore), [Klee One](https://github.com/fontworks-fonts/Klee) (subset) | SIL Open Font Licence 1.1 | Menu fonts, and the Tome's handwriting on its controls page, Klee One on the Japanese page (`res/fonts/*-OFL.txt`) |
 | [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) | CC0 1.0 | Controller and key icons |
 | [unending-occlusion](https://github.com/PattyTrish/unending-occlusion) | CC0 1.0 | Function names (`config/GEDE01/symbols.txt`, `licenses/unending-occlusion.txt`) |
 

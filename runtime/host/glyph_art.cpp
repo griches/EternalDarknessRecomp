@@ -36,7 +36,7 @@ constexpr uint32_t kScale = 4;  // the game's texture without a pack image, enla
 
 // The textures, by Dolphin's name hash (the English ones where they have words).
 enum Art {
-    kMap, kPressA, kPressAPal, kLanguage, kBrightness, kQuickY, kQuickDpad, kFaceCard,
+    kMap, kMapJa, kPressA, kPressAPal, kLanguage, kBrightness, kQuickY, kQuickDpad, kFaceCard,
     kNoteA, kNoteY, kNoteB, kNoteX, kSheet, kSheetTorn, kSheetTornLarge,
 };
 struct Texture {
@@ -46,6 +46,7 @@ struct Texture {
 };
 const Texture kTextures[] = {
     {0x09e293e32e372edeull, 432, 480, kMap},       {0x81611b2a3fc494ebull, 432, 480, kMap},
+    {0x4bafd3753e323c3cull, 432, 480, kMapJa},  // the Japanese disc's Japanese page
     {0x069eb3996db5fb97ull, 266, 48, kPressA},     {0xca3c336b53954eaeull, 388, 51, kPressAPal},
     {0x7910715fce98efbfull, 850, 480, kLanguage},
     {0x9e51063f6b37567aull, 640, 480, kBrightness}, {0x5b2ecb5d1ba4b71aull, 75, 46, kQuickY},
@@ -404,12 +405,25 @@ Glyphs glyphs_now() {
 // The Tome map's "Y Button: Up Floor" lines: "Y Button" becomes the icon and
 // the rest of each line moves left after it. The writing is lifted off the
 // parchment by how much darker it is than the parchment filled in under it.
-void map_page(Canvas& c, const Glyphs& g) {
+// Where a map page's four button lines are (game pixels): the box round them,
+// the colon each line's words start from (the last line's, and the y below
+// which it applies), how far the words move left, and the lines' middles.
+struct MapLayout {
+    float x0, x1, y0, y1;
+    float colon, last_colon, last_from_y;
+    float shift;
+    float rows[4];
+};
+// "Y Button: Up Floor" ... (European, USA).
+const MapLayout kMapEn = {13, 194, 41, 127, 86.5f, 87.8f, 105, -49, {52, 73, 94.5f, 116}};
+// "Yボタン：上の階へ" ... (Japanese): the lines further apart, the colon at 96.
+const MapLayout kMapJaLayout = {13, 200, 40, 135, 95.5f, 95.5f, 135, -58, {49.5f, 75.5f, 100.5f, 124.5f}};
+
+void map_page(Canvas& c, const Glyphs& g, const MapLayout& m) {
     const Canvas before = c;
-    // The four lines span x 13-192, y 41-127; their words from the colon at 86.5.
     std::vector<uint8_t> hole(static_cast<size_t>(c.w) * c.h, 0);
-    const int x0 = static_cast<int>(13 * c.u), x1 = static_cast<int>(194 * c.u);
-    const int y0 = static_cast<int>(41 * c.u), y1 = static_cast<int>(127 * c.u);
+    const int x0 = static_cast<int>(m.x0 * c.u), x1 = static_cast<int>(m.x1 * c.u);
+    const int y0 = static_cast<int>(m.y0 * c.u), y1 = static_cast<int>(m.y1 * c.u);
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++)
             hole[static_cast<size_t>(y) * c.w + x] = 1;
@@ -429,11 +443,11 @@ void map_page(Canvas& c, const Glyphs& g) {
                         if (c.inside(x + dx, y + dy) && dx * dx + dy * dy <= grow * grow)
                             hole[static_cast<size_t>(y + dy) * c.w + x + dx] = 1;
     fill(c, hole, x0 - grow, y0 - grow, x1 + grow, y1 + grow);
-    const int shift = static_cast<int>(-49 * c.u);
+    const int shift = static_cast<int>(m.shift * c.u);
     float ink[3] = {40, 28, 20};
     for (int y = y0; y < y1; y++) {
         // The last line's colon sits a little further right.
-        const int from = static_cast<int>((y < 105 * c.u ? 86.5f : 87.8f) * c.u);
+        const int from = static_cast<int>((y < m.last_from_y * c.u ? m.colon : m.last_colon) * c.u);
         for (int x = from; x < x1; x++) {
             const float* o = before.at(x, y);
             const float* b = paper.at(x, y);
@@ -446,10 +460,10 @@ void map_page(Canvas& c, const Glyphs& g) {
     }
     const Style st = stamp(40, 28, 20, 0.92f);
     const float size = 17;
-    draw(c, {g.tome[controls::kQuickcast]}, 26, 52, size, st);
-    draw(c, {g.tome[controls::kReload]}, 26, 73, size, st);
-    draw(c, {g.tome[controls::kAttack]}, 26, 94.5f, size, st);
-    draw(c, {g.tome[controls::kCreep]}, 26, 116, size, st);
+    draw(c, {g.tome[controls::kQuickcast]}, 26, m.rows[0], size, st);
+    draw(c, {g.tome[controls::kReload]}, 26, m.rows[1], size, st);
+    draw(c, {g.tome[controls::kAttack]}, 26, m.rows[2], size, st);
+    draw(c, {g.tome[controls::kCreep]}, 26, m.rows[3], size, st);
 }
 
 struct Head {
@@ -517,7 +531,10 @@ void redraw(Art art, Canvas& c, const Glyphs& g) {
                                    g.set == "kb" ? "kb/s.png" : g.set + "/stick_l_down.png"};
     switch (art) {
     case kMap:
-        map_page(c, g);
+        map_page(c, g, kMapEn);
+        break;
+    case kMapJa:
+        map_page(c, g, kMapJaLayout);
         break;
     case kPressA:
         rub_out(c, 109.5f, 28, 16.5f, 16.5f, 0, false);

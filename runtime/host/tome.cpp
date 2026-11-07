@@ -7,7 +7,9 @@
 // parchment with the colour and shading of the game's page but none of its
 // writing. The targeting note keeps its place at the top with the player's
 // Target button, and "Rumble Feature :" its place at the bottom, where the
-// game writes On or Off after it. Only the English pages are redrawn.
+// game writes On or Off after it. The English pages (European, USA) and the
+// Japanese disc's Japanese page are redrawn, the Japanese in the game's own
+// words for each control, in Klee One (a handwriting, as the page's is).
 #include "host/tome.h"
 
 #include "host/buttons.h"
@@ -15,6 +17,7 @@
 #include "host/frontend.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +40,11 @@ constexpr uint32_t kW = kPageW * kScale, kH = kPageH * kScale;
 // Dolphin's name hashes of the English controls page (the pack's and the
 // disc's: UBookPak.bin image 31, and its twin in UBook.tpl).
 constexpr uint64_t kPages[] = {0x8680aee4cb0d0a97ull, 0x7ba7ca0b431bba6aull};
+// The Japanese disc's Japanese page.
+constexpr uint64_t kPagesJa[] = {0x8fd9d5d68978a9dbull};
+enum Lang { kEn, kJa };
+// The page language: of the page last claimed (the game has one at a time).
+std::atomic<int> g_lang{kEn};
 const float kInk[3] = {38.f, 27.f, 17.f};
 constexpr float kInkAlpha = 0.86f;
 
@@ -217,11 +225,19 @@ struct Font {
     bool ok = false;
 };
 
+Font load_font(const char* name);
+
+// The page's hand: La Belle Aurore, or Klee One on the Japanese page.
 const Font& hand() {
-    static Font font;
-    static std::once_flag once;
-    std::call_once(once, [] {
-        const std::string path = frontend_res_dir() + "/fonts/LaBelleAurore.ttf";
+    static const Font latin = load_font("LaBelleAurore.ttf");
+    static const Font japanese = load_font("KleeOne-Tome.ttf");
+    return g_lang.load() == kJa ? japanese : latin;
+}
+
+Font load_font(const char* name) {
+    Font font;
+    {
+        const std::string path = frontend_res_dir() + "/fonts/" + name;
         if (FILE* f = std::fopen(path.c_str(), "rb")) {
             std::fseek(f, 0, SEEK_END);
             font.data.resize(static_cast<size_t>(std::max(0L, std::ftell(f))));
@@ -233,42 +249,79 @@ const Font& hand() {
         if (!font.ok)
             std::fprintf(stderr, "[tome] %s missing: the controls page stays as on the disc\n",
                          path.c_str());
-    });
+    }
     return font;
 }
 
-constexpr float kTextPx = 116.f;  // the hand's size, ascender to descender
+// The text's characters (UTF-8).
+std::vector<int> codepoints(const std::string& s) {
+    std::vector<int> out;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        int cp = c, n = 0;
+        if (c >= 0xF0) cp = c & 0x07, n = 3;
+        else if (c >= 0xE0) cp = c & 0x0F, n = 2;
+        else if (c >= 0xC0) cp = c & 0x1F, n = 1;
+        i++;
+        for (; n > 0 && i < s.size(); n--, i++)
+            cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3F);
+        out.push_back(cp);
+    }
+    return out;
+}
+
+constexpr float kTextPxLatin = 116.f;  // the hand's size, ascender to descender
+constexpr float kTextPxJa = 78.f;      // Klee One's, its characters the page's height
+float text_px() { return g_lang.load() == kJa ? kTextPxJa : kTextPxLatin; }
+#define kTextPx text_px()
+
+// The page's words in its language.
+struct Words {
+    const char *move, *attack, *action, *run, *sneak, *spell1, *spells, *reload, *pause;
+    const char *note1, *note2, *rumble;
+    float rumble_end, rumble_baseline;  // where the game's ended (its On / Off follows)
+};
+const Words kWordsEn = {"Move Character", "Attack / Select", "Perform Action", "Run", "Sneak", "Quick Spell #1",
+                        "Quick Spell #2-5", "Reload (hold to load all rounds)", "Access / Return from Book",
+                        "To target an enemy, press and hold", "Release and hold again to select the next enemy.",
+                        "Rumble Feature :", 960, 1658};
+const Words kWordsJa = {"移動", "攻撃/決定", "アクション", "走る", "忍び歩き", "クイック・スペル No.1",
+                        "クイック・スペル No.2〜5", "弾丸のリロード（押し続けると全弾装填可能）",
+                        "メニュー画面の呼び出し/ゲームに戻る", "敵を狙う", "別の敵を狙う時は軽く離して再び押す",
+                        "振動機能:", 940, 1668};
+const Words& words() { return g_lang.load() == kJa ? kWordsJa : kWordsEn; }
 constexpr float kBold = 1.4f;  // strokes thickened by this many pixels: the font
                                // is finer than the page's pen
 
-float text_width(const std::string& s, float px) {
+float text_width(const std::string& text, float px) {
     const Font& f = hand();
     const float scale = stbtt_ScaleForPixelHeight(&f.info, px);
+    const std::vector<int> s = codepoints(text);
     float w = 0;
     for (size_t i = 0; i < s.size(); i++) {
         int adv = 0, lsb = 0;
-        const int ch = static_cast<unsigned char>(s[i]);
+        const int ch = s[i];
         stbtt_GetCodepointHMetrics(&f.info, ch, &adv, &lsb);
         w += adv * scale;
         if (i + 1 < s.size())
-            w += stbtt_GetCodepointKernAdvance(&f.info, ch, static_cast<unsigned char>(s[i + 1])) *
-                 scale;
+            w += stbtt_GetCodepointKernAdvance(&f.info, ch, s[i + 1]) * scale;
     }
     return w;
 }
 
 // Writes s with its baseline at y; returns the x after it. The letters'
 // coverage is merged first, so joined strokes do not darken where they meet.
-float write(Canvas& page, const std::string& s, float x, float baseline, float px) {
+float write(Canvas& page, const std::string& text, float x, float baseline, float px) {
     const Font& f = hand();
+    const std::vector<int> s = codepoints(text);
     const float scale = stbtt_ScaleForPixelHeight(&f.info, px);
-    const int w = static_cast<int>(text_width(s, px)) + static_cast<int>(px);
+    const int w = static_cast<int>(text_width(text, px)) + static_cast<int>(px);
     const int h = static_cast<int>(px * 1.6f);
     const int top = static_cast<int>(baseline - px * 1.1f);
     std::vector<unsigned char> cover(static_cast<size_t>(w) * h, 0);
     float pen = px * 0.25f;
     for (size_t i = 0; i < s.size(); i++) {
-        const int ch = static_cast<unsigned char>(s[i]);
+        const int ch = s[i];
         int adv = 0, lsb = 0;
         stbtt_GetCodepointHMetrics(&f.info, ch, &adv, &lsb);
         int x0, y0, x1, y1;
@@ -292,8 +345,7 @@ float write(Canvas& page, const std::string& s, float x, float baseline, float p
         }
         pen += adv * scale;
         if (i + 1 < s.size())
-            pen += stbtt_GetCodepointKernAdvance(&f.info, ch, static_cast<unsigned char>(s[i + 1])) *
-                   scale;
+            pen += stbtt_GetCodepointKernAdvance(&f.info, ch, s[i + 1]) * scale;
     }
     // Thicken: the most coverage within kBold pixels (a round pen, its edge
     // soft so a fraction of a pixel counts).
@@ -421,8 +473,8 @@ std::vector<uint8_t> compose(const std::vector<uint8_t>& game, const Page& conte
     Canvas page;
     parchment(game.data(), page);
     // The targeting note, centred as the game's was.
-    const std::string note1 = "To target an enemy, press and hold";
-    const std::string note2 = "Release and hold again to select the next enemy.";
+    const std::string note1 = words().note1;
+    const std::string note2 = words().note2;
     const std::vector<std::string> target{content.target_icon};
     const float w1 = text_width(note1, kTextPx) + 24 + icons_width(target);
     float x = write(page, note1, kW / 2.f - w1 / 2, 250, kTextPx);
@@ -443,8 +495,8 @@ std::vector<uint8_t> compose(const std::vector<uint8_t>& game, const Page& conte
         y += kStep;
     }
     // "Rumble Feature :" where the game's was (its On / Off follows).
-    const std::string rumble = "Rumble Feature :";
-    write(page, rumble, 960 - text_width(rumble, kTextPx), 1658, kTextPx);
+    const std::string rumble = words().rumble;
+    write(page, rumble, words().rumble_end - text_width(rumble, kTextPx), words().rumble_baseline, kTextPx);
     // Out as the game's texture: RGBA8, stored upside down.
     std::vector<uint8_t> out(static_cast<size_t>(kW) * kH * 4);
     for (uint32_t yy = 0; yy < kH; yy++)
@@ -494,12 +546,12 @@ Page content_now() {
     page.rows.push_back({keys ? std::vector<std::string>{"kb/w.png", "kb/a.png", "kb/s.png",
                                                          "kb/d.png"}
                               : std::vector<std::string>{set + "/stick_l.png"},
-                         "Move Character"});
-    page.rows.push_back({inputs(kAttack), "Attack / Select"});
-    page.rows.push_back({inputs(kAction), "Perform Action"});
-    page.rows.push_back({inputs(kSprint), "Run"});
-    page.rows.push_back({inputs(kCreep), "Sneak"});
-    page.rows.push_back({inputs(kQuickcast), "Quick Spell #1"});
+                         words().move});
+    page.rows.push_back({inputs(kAttack), words().attack});
+    page.rows.push_back({inputs(kAction), words().action});
+    page.rows.push_back({inputs(kSprint), words().run});
+    page.rows.push_back({inputs(kCreep), words().sneak});
+    page.rows.push_back({inputs(kQuickcast), words().spell1});
     std::vector<std::string> spells;
     for (int a : {kSpellUp, kSpellDown, kSpellLeft, kSpellRight})
         for (const std::string& file : inputs(a))
@@ -509,9 +561,9 @@ Page content_now() {
                                         set + "/dright.png"};
     if (spells == dpad)
         spells = {dpad[0] + "|" + dpad[1] + "|" + dpad[2] + "|" + dpad[3]};
-    page.rows.push_back({spells, "Quick Spell #2-5"});
-    page.rows.push_back({inputs(kReload), "Reload (hold to load all rounds)"});
-    page.rows.push_back({inputs(kPause), "Access / Return from Book"});
+    page.rows.push_back({spells, words().spells});
+    page.rows.push_back({inputs(kReload), words().reload});
+    page.rows.push_back({inputs(kPause), words().pause});
     return page;
 }
 
@@ -543,14 +595,19 @@ bool tome_claims(uint32_t format, uint32_t width, uint32_t height) {
 }
 
 bool tome_claims_hash(uint64_t hash) {
-    return std::find(std::begin(kPages), std::end(kPages), hash) != std::end(kPages) && hand().ok;
+    const bool en = std::find(std::begin(kPages), std::end(kPages), hash) != std::end(kPages);
+    const bool ja = std::find(std::begin(kPagesJa), std::end(kPagesJa), hash) != std::end(kPagesJa);
+    if (!en && !ja)
+        return false;
+    g_lang = ja ? kJa : kEn;
+    return hand().ok;
 }
 
 int tome_apply(const uint8_t* rgba, uint32_t width, uint32_t height, uint8_t** out_rgba,
                uint32_t* out_width, uint32_t* out_height) {
     if (width != kPageW || height != kPageH)
         return 0;
-    const uint64_t signature = controls::bindings_signature();
+    const uint64_t signature = controls::bindings_signature() * 31u + static_cast<uint64_t>(g_lang.load());
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_build.ready && g_build.signature == signature) {
         *out_rgba = static_cast<uint8_t*>(std::malloc(g_build.rgba.size()));

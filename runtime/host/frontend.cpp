@@ -1789,9 +1789,17 @@ extern "C" bool frontend_run_launcher(const char* default_iso, char* iso_out,
         return true;
     }
     g_discs = scan_discs(g_settings.disc[0] != '\0' ? g_settings.disc : default_iso);
-    // Start on the chosen disc, else the first one this build can run.
+    // Start on the disc this game was started with (play.sh, the Mac app, a
+    // hand-over), else the chosen disc, else the first one this build can run.
     g_disc = 0;
     bool found = false;
+    if (default_iso != nullptr && default_iso[0] != '\0')
+        for (size_t i = 0; i < g_discs.size() && !found; i++)
+            if (g_discs[i].path == default_iso && g_discs[i].id == ed_game_id()) {
+                g_disc = static_cast<int>(i);
+                found = true;
+                snprintf(g_settings.disc, sizeof g_settings.disc, "%s", default_iso);
+            }
     for (size_t i = 0; i < g_discs.size() && !found; i++)
         if (g_discs[i].path == g_settings.disc && (g_discs[i].id == ed_game_id() || disc_switch() != nullptr)) {
             g_disc = static_cast<int>(i);

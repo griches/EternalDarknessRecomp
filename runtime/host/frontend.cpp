@@ -261,7 +261,7 @@ const char* disc_switch() {
     return s != nullptr && s[0] != '\0' ? s : nullptr;
 }
 
-[[maybe_unused]] void switch_to_disc(const std::string& path) {
+void switch_to_disc(const std::string& path) {
 #if defined(_WIN32) || defined(__PROSPERO__)
     (void)path;
 #else
@@ -424,9 +424,6 @@ Row disc_row() {
                      g_discs[g_disc].path.c_str());
             settings_save();
         }
-        // Another region's disc: its own game, with its own saves.
-        if (!disc_playable() && disc_switch() != nullptr)
-            switch_to_disc(g_discs[g_disc].path);
     };
     return disc;
 }
@@ -503,7 +500,18 @@ void build_launcher() {
     if (g_disc_on_main)
         g_rows.push_back(disc_row());
 
-    const int newest = newest_slot();
+    // Another region's disc: its own game, with its own saves and slots (the
+    // launcher there offers them).
+    if (!disc_playable() && disc_switch() != nullptr && !g_discs.empty()) {
+        Row play{"Play", region_name(g_discs[g_disc].id)};
+        play.note = "Starts the " + region_name(g_discs[g_disc].id) +
+                    " game, with its own saves (built from your disc the first time, a few minutes).";
+        play.activate = [] { switch_to_disc(g_discs[g_disc].path); };
+        g_rows.push_back(play);
+    }
+    const bool other_disc = !disc_playable() && disc_switch() != nullptr && !g_discs.empty();
+
+    const int newest = other_disc ? 0 : newest_slot();
     if (newest != 0) {
         Row cont{"Continue", "Slot " + std::to_string(newest) + " \u00b7 " + slot_time(newest)};
         cont.enabled = disc_playable();
@@ -516,7 +524,8 @@ void build_launcher() {
     fresh.enabled = disc_playable();
     fresh.note = "Start from the title screen (your memory card saves are there).";
     fresh.activate = [] { start_game(0); };
-    g_rows.push_back(fresh);
+    if (!other_disc)
+        g_rows.push_back(fresh);
 
     if (newest != 0) {
         Row load{"Load game"};
@@ -1784,7 +1793,7 @@ extern "C" bool frontend_run_launcher(const char* default_iso, char* iso_out,
     g_disc = 0;
     bool found = false;
     for (size_t i = 0; i < g_discs.size() && !found; i++)
-        if (g_discs[i].path == g_settings.disc && g_discs[i].id == ed_game_id()) {
+        if (g_discs[i].path == g_settings.disc && (g_discs[i].id == ed_game_id() || disc_switch() != nullptr)) {
             g_disc = static_cast<int>(i);
             found = true;
         }

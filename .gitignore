@@ -1,8 +1,9 @@
 # Your disc image and everything translated from it stay on your machine.
 dump/
 generated/
-generated-*/
+generated-*
 build*/
+build-mac-*
 .deps/
 *.dolcard
 *-sram.bin

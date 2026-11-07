@@ -242,19 +242,16 @@ static int run_tool(NSArray<NSString*>* args, NSDictionary<NSString*, NSString*>
                @"GEDE01, Japanese GEDJ01 or Korean GEDW01), or it could not be read.";
     NSString* gameId = read_text([generated stringByAppendingPathComponent:@"game_id.txt"]);
 
-    // 2. Compile: the chunks hot in play (profiled, tools/deck/hot-*.txt) at
-    //    -O1, the rest at -O0, the host's disc-dependent files at -O2.
-    NSSet* hot = [NSSet setWithArray:[read_text(res_path([NSString stringWithFormat:@"tools/hot-%@.txt", gameId]))
-                                         componentsSeparatedByString:@"\n"]];
+    // 2. Compile: the game's code at -O1 (all of it: chunks left at -O0 ran two
+    //    to three times slower and held busy rooms back, as on the Deck), the
+    //    host's disc-dependent files at -O2.
     NSMutableArray<NSArray*>* units = [NSMutableArray array];
     NSString* chunks = [generated stringByAppendingPathComponent:@"chunks"];
     for (NSString* name in [[fm contentsOfDirectoryAtPath:chunks error:nil]
              sortedArrayUsingSelector:@selector(compare:)]) {
         if (![name hasSuffix:@".c"])
             continue;
-        NSString* base = name.stringByDeletingPathExtension;
-        NSString* addr = [base componentsSeparatedByString:@"_"].lastObject;
-        [units addObject:@[ [chunks stringByAppendingPathComponent:name], [hot containsObject:addr] ? @"1" : @"0" ]];
+        [units addObject:@[ [chunks stringByAppendingPathComponent:name], @"1" ]];
     }
     [units addObject:@[ [generated stringByAppendingPathComponent:@"generated.c"], @"1" ]];
     for (NSString* f in @[ @"main.c", @"hle.c", @"audio.c", @"sdk_map.c", @"quickstate.c" ])

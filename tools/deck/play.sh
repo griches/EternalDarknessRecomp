@@ -1,8 +1,9 @@
 #!/bin/sh
 # Eternal Darkness Recomp (Linux x86-64 / Steam Deck).
 #
-# Put your own Eternal Darkness disc image (.iso or .gcm of the European disc,
-# GEDP01; the USA disc is not supported) in this folder, then run this script, or add it to Steam. The first run
+# Put your own Eternal Darkness disc image (.iso or .gcm: the European GEDP01,
+# USA GEDE01, Japanese GEDJ01 or Korean GEDW01 disc) in this folder, then run
+# this script, or add it to Steam. The first run
 # translates the disc and builds the game from it (a few minutes: about 4 on
 # a Steam Deck). After that the game starts straight away. Nothing from your disc
 # leaves this folder.

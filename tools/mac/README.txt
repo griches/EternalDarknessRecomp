@@ -9,8 +9,10 @@ Sanity's Requiem into a native Mac game.
    then Open again. (Or, in Terminal:
    xattr -dr com.apple.quarantine "/Applications/Eternal Darkness.app")
 3. When it asks, drop your disc image on its window, or click Choose Disc
-   Image: an .iso or .gcm of the European (GEDP01) GameCube disc. The USA
-   disc is not supported.
+   Image: an .iso or .gcm of the GameCube disc: European (GEDP01), USA
+   (GEDE01), Japanese (GEDJ01) or Korean (GEDW01). Each disc gets a game of
+   its own, with its own saves; the game's launcher lists the other discs it
+   finds and its Play starts theirs (built the first time).
 
 The first start translates your disc and builds the game from it, which takes
 a minute or two. After that the game starts straight away. Hold Option while

@@ -10,13 +10,17 @@ is in this repository. The PlayStation 5 version is
 [PS5_EternalDarkness](https://github.com/griches/PS5_EternalDarkness).
 Version 0.9.6.
 
-> **European disc only.** You need your own image (`.iso` or `.gcm`) of the
-> **European GameCube disc, `GEDP01`**. The USA disc (`GEDE01`) is not supported:
-> the launcher does not offer it and the installers turn it away.
+> **Your own disc.** You need your own image (`.iso` or `.gcm`) of the GameCube
+> disc. The Mac app and the Steam Deck folder build the game from any of the four
+> releases: **European (`GEDP01`)**, **USA (`GEDE01`)**, **Japanese (`GEDJ01`)**
+> or **Korean (`GEDW01`)**; the Mac app keeps a game per disc, each with its own
+> saves, and the launcher switches between them. The Windows package comes with
+> the European disc's game built in, so it takes the European disc only.
 
 ## What you need
 
-- Your own image of the European disc: an `.iso` or `.gcm` file. An image in
+- Your own image of the disc (European, USA, Japanese or Korean; European for
+  Windows): an `.iso` or `.gcm` file. An image in
   another format (`.rvz`, `.gcz`, `.wia` or `.ciso`) needs turning into an
   `.iso` first: open it in [Dolphin](https://dolphin-emu.org/), right-click the
   game in its list, choose **Convert File...**, set **Format** to **ISO** and
@@ -104,8 +108,9 @@ on and sharp baked shadows. In **Options > Graphics**, **HD textures** should sa
 
 - **The Mac says the app can't be opened**: right-click it and choose **Open**
   (step 2 above).
-- **The disc isn't accepted**: only the European disc (`GEDP01`) works, as an
-  `.iso` or `.gcm`. Turn an `.rvz` or other format into an `.iso` with Dolphin
+- **The disc isn't accepted**: the European (`GEDP01`), USA (`GEDE01`),
+  Japanese (`GEDJ01`) and Korean (`GEDW01`) discs work (only the European on
+  Windows), as an `.iso` or `.gcm`. Turn an `.rvz` or other format into an `.iso` with Dolphin
   (see [What you need](#what-you-need)).
 - **HD textures says No pack**: the pack isn't inside `textures`. Check the
   folder against the one above, then start the game again: it looks for the
@@ -226,7 +231,7 @@ All platforms start the same way:
 ```sh
 tools/setup-deps.sh                           # pinned DolRecomp + GXRuntime, plus our patches
 python3 tools/generate.py /path/to/disc.iso   # ISO or CISO; writes generated/
-cp /path/to/disc.iso dump/GEDP01.iso          # the European disc
+cp /path/to/disc.iso dump/GEDP01.iso          # the European disc (or GEDE01, GEDJ01, GEDW01)
 ```
 
 - **Mac**: `cmake -S . -B build-mac -G Ninja && ninja -C build-mac EternalDarkness`,
@@ -241,8 +246,12 @@ cp /path/to/disc.iso dump/GEDP01.iso          # the European disc
   `tools/deck/make-deck-package.sh` makes a folder that builds the game from
   your disc on first start (`tools/deck/README.txt`).
 
-`./play.sh` opens the launcher. The first time, pick the disc (images in
-`dump/` or the project folder; this build runs the disc it was generated from);
+`./play.sh [disc]` opens the launcher (the European disc builds into
+`generated/` and `build-mac/`, the others into `generated-<id>/` and
+`build-mac-<id>/`, made from the disc the first time it is played). It lists
+every Eternal Darkness disc in `dump/` or the project folder; choosing another
+region's offers Play, which starts that disc's game with its own saves
+(`saves/<id>/`). The first time, pick the disc;
 after that it lives in Options and the menu leads with Play. Play offers
 Continue (the newest save slot), New game, or any used slot, so a save loads
 without going through the game first. In the game, Esc or the controller's Back/Select button pauses into a

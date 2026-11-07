@@ -488,6 +488,14 @@ int native_from_id(const std::string& id) {
     return kNone;
 }
 
+// Keys the port uses itself: W A S D walk, 1 and 2 load and save, Tab
+// fast-forwards, the key left of 1 opens the debug menu.
+bool key_reserved(int scancode) {
+    return scancode == SDL_SCANCODE_W || scancode == SDL_SCANCODE_A || scancode == SDL_SCANCODE_S ||
+           scancode == SDL_SCANCODE_D || scancode == SDL_SCANCODE_1 || scancode == SDL_SCANCODE_2 ||
+           scancode == SDL_SCANCODE_TAB || scancode == SDL_SCANCODE_GRAVE || scancode == SDL_SCANCODE_NONUSBACKSLASH;
+}
+
 // settings.ini: controls_custom = attack=rt+south:13;action=east:14;...
 std::string serialize() {
     std::string out;
@@ -534,6 +542,10 @@ void parse(const char* text) {
             continue;
         // A saved layout from before the mouse keeps the mouse's defaults.
         Binding b{{kNone, kNone}, std::atoi(item.c_str() + colon + 1), kMouse[action]};
+        // A key the port uses itself (saved before such keys were refused):
+        // the action's own key again.
+        if (key_reserved(b.key))
+            b.key = kKeys[action];
         if (const size_t m = item.find(":m", colon + 1); m != std::string::npos) {
             b.mouse = std::atoi(item.c_str() + m + 2);
             if (b.mouse < 0 || b.mouse >= kMouseLimit)
@@ -1225,6 +1237,14 @@ void capture_key(int scancode) {
         return;
     if (scancode == SDL_SCANCODE_ESCAPE) {  // cancel
         g_capture = -1;
+        return;
+    }
+    // The port's own keys (key_reserved): bound to an action too, one press
+    // did both (A walked left and attacked). Not taken; the row keeps
+    // listening for another.
+    if (key_reserved(scancode)) {
+        std::fprintf(stderr, "[controls] %s is the port's own key: not taken\n",
+                     SDL_GetScancodeName(static_cast<SDL_Scancode>(scancode)));
         return;
     }
     g_bindings[g_capture].key = scancode;

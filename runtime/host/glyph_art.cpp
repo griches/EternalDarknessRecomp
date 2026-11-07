@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <string>
@@ -36,7 +37,7 @@ constexpr uint32_t kScale = 4;  // the game's texture without a pack image, enla
 
 // The textures, by Dolphin's name hash (the English ones where they have words).
 enum Art {
-    kMap, kMapJa, kPressA, kPressAPal, kLanguage, kBrightness, kQuickY, kQuickDpad, kFaceCard,
+    kMap, kMapJa, kPressA, kPressAPal, kLanguage, kBrightness, kBrightnessJa, kQuickY, kQuickDpad, kFaceCard,
     kNoteA, kNoteY, kNoteB, kNoteX, kSheet, kSheetTorn, kSheetTornLarge,
 };
 struct Texture {
@@ -49,7 +50,8 @@ const Texture kTextures[] = {
     {0x4bafd3753e323c3cull, 432, 480, kMapJa},  // the Japanese disc's Japanese page
     {0x069eb3996db5fb97ull, 266, 48, kPressA},     {0xca3c336b53954eaeull, 388, 51, kPressAPal},
     {0x7910715fce98efbfull, 850, 480, kLanguage},
-    {0x9e51063f6b37567aull, 640, 480, kBrightness}, {0x5b2ecb5d1ba4b71aull, 75, 46, kQuickY},
+    {0x9e51063f6b37567aull, 640, 480, kBrightness},
+    {0x8c09f05f3ad264d8ull, 640, 480, kBrightnessJa},  // the Japanese disc's {0x5b2ecb5d1ba4b71aull, 75, 46, kQuickY},
     {0x1e01f71343d270a4ull, 72, 76, kQuickDpad},   {0x145356da7aa6f360ull, 143, 128, kFaceCard},
     {0x643354e7d16f12f6ull, 32, 64, kNoteA},       {0x66baf1041997e1f1ull, 32, 64, kNoteY},
     {0x8832b7241bbb1cf3ull, 32, 64, kNoteB},       {0x90abe76e0509b0f1ull, 32, 64, kNoteX},
@@ -549,7 +551,9 @@ void redraw(Art art, Canvas& c, const Glyphs& g) {
         draw(c, {g.play[kAttack]}, 394, 408, 27, colour());
         break;
     case kBrightness:
-        for (float x : {97.f, 545.f}) {
+    case kBrightnessJa:  // the same, the sticks a little further out
+        for (float x : art == kBrightnessJa ? std::initializer_list<float>{87.f, 560.f}
+                                          : std::initializer_list<float>{97.f, 545.f}) {
             rub_out(c, x, 223, 18, 18, 0, false);
             rub_out(c, x, 261, 18, 18, 0, false);
             draw(c, {sticks[0]}, x, 222, 28, colour());

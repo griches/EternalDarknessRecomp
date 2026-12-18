@@ -649,8 +649,10 @@ int main(int argc, char** argv) {
         if (!no_launcher && getenv("ED_QUICKLOAD") == NULL &&
             getenv("ED_NO_LAUNCHER") == NULL) {
             const char* default_iso = iso_path != NULL ? iso_path : getenv("ED_ISO");
+            // Started with no disc (the PS5 title, the exe itself): the one
+            // chosen last, which may be another region's (its Play starts it).
             if (default_iso == NULL || default_iso[0] == '\0')
-                default_iso = "dump/" ED_GAME_ID ".iso";
+                default_iso = g_settings.disc[0] != '\0' ? g_settings.disc : "dump/" ED_GAME_ID ".iso";
             if (!frontend_run_launcher(default_iso, launcher_iso, sizeof launcher_iso)) {
                 dol_aurora_shutdown();
                 return 0;

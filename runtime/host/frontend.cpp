@@ -55,6 +55,13 @@
 #include <vector>
 
 extern "C" {
+#if defined(_WIN32) || defined(__PROSPERO__)
+// The ready-made games' other discs: whether this disc's game is installed
+// beside this one, and starting it with the disc (ends this game; returns only
+// when it could not). Windows: compat.c; the PS5: the title's platform layer.
+bool ed_disc_game_exists(const char* id);
+void ed_start_disc_game(const char* id, const char* iso);
+#endif
 void quickstate_request_save(const char* path);
 void quickstate_request_load(const char* path);
 const char* quickstate_boot_path(void);
@@ -253,23 +260,46 @@ bool supported_disc(const std::string& id) {
     return id == "GEDP01" || id == "GEDE01" || id == "GEDJ01" || id == "GEDW01";
 }
 
-// Each disc's game is a build of its own. ED_SWITCH, set by whatever started
-// this one (play.sh, the Mac app), names the program that starts the game for
-// a disc, given its path: choosing another region's disc hands over to it.
-const char* disc_switch() {
+std::string region_name(const std::string& id);
+
+// Each disc's game is a build of its own. On the Mac and Linux, ED_SWITCH, set
+// by whatever started this one (play.sh, the Mac app), names the program that
+// starts the game for a disc, given its path, building it the first time. The
+// ready-made games (Windows, PS5) ship one game per disc side by side, and the
+// platform starts the one for a disc (ed_disc_game_exists, ed_start_disc_game).
+#if defined(_WIN32) || defined(__PROSPERO__)
+constexpr bool kReadyMade = true;
+#else
+constexpr bool kReadyMade = false;
+const char* disc_switch_program() {
     const char* s = std::getenv("ED_SWITCH");
     return s != nullptr && s[0] != '\0' ? s : nullptr;
 }
+#endif
 
-void switch_to_disc(const std::string& path) {
+// Whether choosing this disc (another region's) can start its game.
+bool can_switch_to(const std::string& id) {
+    if (!supported_disc(id) || id == ed_game_id())
+        return false;
 #if defined(_WIN32) || defined(__PROSPERO__)
-    (void)path;
+    return ed_disc_game_exists(id.c_str());
 #else
-    const char* program = disc_switch();
+    return disc_switch_program() != nullptr;
+#endif
+}
+
+void switch_to_disc(const std::string& path, const std::string& id) {
+    std::fprintf(stderr, "[launcher] %s is the %s disc (%s): starting its game\n", path.c_str(),
+                 region_name(id).c_str(), id.c_str());
+    std::fflush(stderr);
+    settings_save();
+#if defined(_WIN32) || defined(__PROSPERO__)
+    ed_start_disc_game(id.c_str(), path.c_str());
+    std::fprintf(stderr, "[launcher] could not start the %s game\n", id.c_str());
+#else
+    const char* program = disc_switch_program();
     if (program == nullptr)
         return;
-    std::fprintf(stderr, "[launcher] %s is another region's disc: starting its game (%s)\n", path.c_str(), program);
-    std::fflush(stderr);
     char* const argv[] = {const_cast<char*>(program), const_cast<char*>(path.c_str()), nullptr};
     execv(program, argv);
     std::fprintf(stderr, "[launcher] could not start %s: %s\n", program, std::strerror(errno));
@@ -283,9 +313,9 @@ std::vector<Disc> scan_discs(const char* default_iso) {
             if (d.path == path)
                 return;
         // Eternal Darkness discs: this build's, and the other regions' when
-        // there is a way to switch to their game (disc_switch).
+        // there is a way to start their game (can_switch_to).
         Disc d;
-        if (read_disc(path, &d) && (d.id == ed_game_id() || (supported_disc(d.id) && disc_switch() != nullptr)))
+        if (read_disc(path, &d) && (d.id == ed_game_id() || can_switch_to(d.id)))
             discs.push_back(d);
     };
     if (default_iso != nullptr && default_iso[0] != '\0')
@@ -414,12 +444,12 @@ Row disc_row() {
         disc.value = "\u2039 " + disc.value + " \u203a";
     disc.note = d.path + "  |  " + d.id;
     if (d.id != ed_game_id())
-        disc.note = disc_switch() != nullptr ? d.id + ": the " + region_name(d.id) + " game starts with it."
-                                             : d.id + ": this build runs " + std::string(ed_game_id()) + " only.";
+        disc.note = can_switch_to(d.id) ? d.id + ": the " + region_name(d.id) + " game starts with it."
+                                        : d.id + ": this build runs " + std::string(ed_game_id()) + " only.";
     disc.change = [](int dir) {
         if (g_discs.size() > 1)
             cycle(g_disc, static_cast<int>(g_discs.size()), dir);
-        if (disc_playable() || disc_switch() != nullptr) {
+        if (disc_playable() || can_switch_to(g_discs[g_disc].id)) {
             snprintf(g_settings.disc, sizeof g_settings.disc, "%s",
                      g_discs[g_disc].path.c_str());
             settings_save();
@@ -502,14 +532,14 @@ void build_launcher() {
 
     // Another region's disc: its own game, with its own saves and slots (the
     // launcher there offers them).
-    if (!disc_playable() && disc_switch() != nullptr && !g_discs.empty()) {
+    const bool other_disc = !disc_playable() && !g_discs.empty() && can_switch_to(g_discs[g_disc].id);
+    if (other_disc) {
         Row play{"Play", region_name(g_discs[g_disc].id)};
-        play.note = "Starts the " + region_name(g_discs[g_disc].id) +
-                    " game, with its own saves (built from your disc the first time, a few minutes).";
-        play.activate = [] { switch_to_disc(g_discs[g_disc].path); };
+        play.note = "Starts the " + region_name(g_discs[g_disc].id) + " game, with its own saves" +
+                    (kReadyMade ? "." : " (built from your disc the first time, a few minutes).");
+        play.activate = [] { switch_to_disc(g_discs[g_disc].path, g_discs[g_disc].id); };
         g_rows.push_back(play);
     }
-    const bool other_disc = !disc_playable() && disc_switch() != nullptr && !g_discs.empty();
 
     const int newest = other_disc ? 0 : newest_slot();
     if (newest != 0) {
@@ -1801,7 +1831,7 @@ extern "C" bool frontend_run_launcher(const char* default_iso, char* iso_out,
                 snprintf(g_settings.disc, sizeof g_settings.disc, "%s", default_iso);
             }
     for (size_t i = 0; i < g_discs.size() && !found; i++)
-        if (g_discs[i].path == g_settings.disc && (g_discs[i].id == ed_game_id() || disc_switch() != nullptr)) {
+        if (g_discs[i].path == g_settings.disc && (g_discs[i].id == ed_game_id() || can_switch_to(g_discs[i].id))) {
             g_disc = static_cast<int>(i);
             found = true;
         }

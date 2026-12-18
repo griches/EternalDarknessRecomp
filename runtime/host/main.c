@@ -39,7 +39,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DEFAULT_DOL_PATH   "generated/main.dol"
+// generated/main.dol for the European disc, generated-<id>/main.dol for the
+// others (as play.sh names them), so the ready-made games for each disc
+// (Windows, PS5) share a folder.
+#define DEFAULT_DOL_PATH   (strcmp(ED_GAME_ID, "GEDP01") == 0 ? "generated/main.dol" : default_region_dol())
+static const char* default_region_dol(void) {
+    static char path[64];
+    snprintf(path, sizeof path, "generated-%s/main.dol", ED_GAME_ID);
+    for (char* c = path; *c != '\0'; c++)
+        if (*c >= 'A' && *c <= 'Z')
+            *c = (char)(*c - 'A' + 'a');
+    return path;
+}
 #define DEFAULT_CARD_PATH  "ed-" ED_GAME_ID "-slot-a.dolcard"
 // --call mode's watchdog: a called function that never returns. A normal run
 // has no block limit (players start the exe without play.bat's --max-blocks,

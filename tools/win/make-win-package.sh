@@ -4,8 +4,9 @@
 # bin/, lic/, sdl-licenses/ and build-commit, the commit the exe was built from).
 #
 # Unlike the Mac app and the Steam Deck folder, this package is ready-made: the
-# exe holds the game's code translated from the European disc, as the PS5 title
-# does (Gary's decision, 2026-10-17). The disc, main.dol, saves and settings
+# exes hold the game's code translated from each disc, as the PS5 title does
+# (Gary's decision, 2026-10-17): EternalDarkness.exe for the European disc and
+# EternalDarkness-<id>.exe for the USA, Japanese and Korean ones (0.10.0). The disc, main.dol, saves and settings
 # never go in: the player puts the disc in dump\ and the first start reads
 # main.dol from it.
 #
@@ -29,14 +30,17 @@ mkdir -p "$P/dump"
 
 # The game, its DLLs and the Visual C++ runtime; the menus and fonts as they
 # were at the exe's commit.
-cp "$STAGE"/bin/EternalDarkness.exe "$STAGE"/bin/*.dll "$P/"
+cp "$STAGE"/bin/EternalDarkness*.exe "$STAGE"/bin/*.dll "$P/"
+for id in GEDE01 GEDJ01 GEDW01; do
+    [ -f "$P/EternalDarkness-$id.exe" ] || { echo "make-win-package.sh: no EternalDarkness-$id.exe in $STAGE/bin" >&2; exit 2; }
+done
 git -C "$SRC" archive "$COMMIT" res | tar -x -C "$P"
 
 # Text files the player opens, with Windows line endings.
 crlf() { sed 's/$/\r/' "$1" > "$2"; }
 crlf "$HERE/play.bat" "$P/play.bat"
 crlf "$HERE/README.txt" "$P/README.txt"
-printf 'Put your own image of the European Eternal Darkness disc (GEDP01, .iso or\n.gcm) in this folder. Any file name works.\n' > "$work/disc.txt"
+printf 'Put your own image of the Eternal Darkness disc (.iso or .gcm) in this\nfolder: European (GEDP01), USA (GEDE01), Japanese (GEDJ01) or Korean (GEDW01).\nAny file name works, and more than one disc can go here.\n' > "$work/disc.txt"
 crlf "$work/disc.txt" "$P/dump/PUT YOUR DISC HERE.txt"
 mkdir -p "$P/textures"
 printf 'Put HD texture packs here: unpack each pack and put its folder in this one\nas it comes (Dolphin'\''s format: tex1_... .png or .dds files, in any\nsubfolders). Options > Graphics > HD textures then says how many it found.\n' > "$work/textures.txt"

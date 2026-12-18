@@ -14,6 +14,8 @@ if exist "%P%" rmdir /s /q "%P%"
 mkdir "%P%\bin"
 mkdir "%P%\lic"
 copy /y "%T%\build-win\EternalDarkness.exe" "%P%\bin\" >nul
+rem The other discs' games (USA, Japan, Korea), built in build-win-<id>.
+for %%i in (GEDE01 GEDJ01 GEDW01) do if exist "%T%\build-win-%%i\EternalDarkness.exe" copy /y "%T%\build-win-%%i\EternalDarkness.exe" "%P%\bin\EternalDarkness-%%i.exe" >nul
 copy /y "%T%\build-win\*.dll" "%P%\bin\" >nul
 for %%f in (msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll) do copy /y "%CRT%\%%f" "%P%\bin\" >nul
 for /d %%d in ("%T%\build-win\_deps\*-src") do (

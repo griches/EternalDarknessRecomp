@@ -8,19 +8,20 @@
 Windows and Linux / Steam Deck, built from **your own disc**. Nothing from the game
 is in this repository. The PlayStation 5 version is
 [PS5_EternalDarkness](https://github.com/griches/PS5_EternalDarkness).
-Version 0.9.6.
+Version 0.10.0.
 
 > **Your own disc.** You need your own image (`.iso` or `.gcm`) of the GameCube
 > disc. The Mac app and the Steam Deck folder build the game from any of the four
 > releases: **European (`GEDP01`)**, **USA (`GEDE01`)**, **Japanese (`GEDJ01`)**
 > or **Korean (`GEDW01`)**; the Mac app keeps a game per disc, each with its own
-> saves, and the launcher switches between them. The Windows package comes with
-> the European disc's game built in, so it takes the European disc only.
+> saves, and the launcher switches between them. The Windows package and the
+> PS5 title come with each disc's game built in, side by side, and take all
+> four too.
 
 ## What you need
 
-- Your own image of the disc (European, USA, Japanese or Korean; European for
-  Windows): an `.iso` or `.gcm` file. An image in
+- Your own image of the disc (European, USA, Japanese or Korean): an `.iso` or
+  `.gcm` file. An image in
   another format (`.rvz`, `.gcz`, `.wia` or `.ciso`) needs turning into an
   `.iso` first: open it in [Dolphin](https://dolphin-emu.org/), right-click the
   game in its list, choose **Convert File...**, set **Format** to **ISO** and
@@ -47,8 +48,9 @@ Version 0.9.6.
      folder (not Program Files). You get a folder called `EternalDarknessRecomp`.
   2. Put your disc image in its `dump` folder.
   3. Double-click `play.bat`. If Windows says it protected your PC, click
-     **More info**, then **Run anyway**. The game's program comes ready-made;
-     its graphics, sound and music come from your disc.
+     **More info**, then **Run anyway**. The game's program comes ready-made,
+     one for each disc (`play.bat` starts the one for yours); its graphics,
+     sound and music come from your disc.
 - **Steam Deck / Linux** (x86-64)
   1. Download `EternalDarkness-linux-x86_64-....tar.gz` from the
      [latest release](https://github.com/griches/EternalDarknessRecomp/releases/latest)
@@ -109,8 +111,8 @@ on and sharp baked shadows. In **Options > Graphics**, **HD textures** should sa
 - **The Mac says the app can't be opened**: right-click it and choose **Open**
   (step 2 above).
 - **The disc isn't accepted**: the European (`GEDP01`), USA (`GEDE01`),
-  Japanese (`GEDJ01`) and Korean (`GEDW01`) discs work (only the European on
-  Windows), as an `.iso` or `.gcm`. Turn an `.rvz` or other format into an `.iso` with Dolphin
+  Japanese (`GEDJ01`) and Korean (`GEDW01`) discs work, as an `.iso` or
+  `.gcm`. Turn an `.rvz` or other format into an `.iso` with Dolphin
   (see [What you need](#what-you-need)).
 - **HD textures says No pack**: the pack isn't inside `textures`. Check the
   folder against the one above, then start the game again: it looks for the
@@ -238,7 +240,8 @@ cp /path/to/disc.iso dump/GEDP01.iso          # the European disc (or GEDE01, GE
   then `./play.sh`. `tools/mac/make-mac-app.sh` builds a self-contained
   `Eternal Darkness.app` (beta) that asks for your disc and builds the game
   from it on first start (`tools/mac/README.txt`).
-- **Windows**: configure with clang-cl and Ninja (`build-win`), build
+- **Windows**: configure with clang-cl and Ninja (`build-win`, and
+  `build-win-<id>` with `-DED_GENERATED_DIR` for the other discs), build
   `EternalDarkness`, copy the DLLs from the build tree next to the exe, then
   `play.bat`. For the release folder, `tools/win/stage-win-build.bat` on the
   PC gathers the build, then `tools/win/make-win-package.sh` on a Mac zips it.

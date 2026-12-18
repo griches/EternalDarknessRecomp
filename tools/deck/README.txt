@@ -10,8 +10,10 @@ Sanity's Requiem into a native Linux game.
    Game > Browse > this folder > play.sh. Then play it from Game Mode.
 
 The first start translates your disc and builds the game from it, which
-takes a few minutes (about 4 on a Steam Deck; a window shows the time
-left). After that it starts straight away. If you swap in a different disc image it builds again.
+takes a few minutes (about 5 on a Steam Deck; a window shows the time
+left). After that it starts straight away. More than one disc can go here:
+each gets a game of its own, with its own saves. The launcher lists them, and
+Play on another region's disc starts its game (built the first time).
 
 Saves, settings and logs stay in this folder (saves/, settings.ini,
 ed-*.dolcard, logs/).

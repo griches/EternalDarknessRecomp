@@ -78,6 +78,8 @@ void hle_card_close(void);
 // host trampoline, matching an interrupt-driven SDK callback rather than
 // recursively running it inside the intercepted CARD call.
 bool hle_poll_callback(CPUState* cpu);
+// True while a completion callback is queued or running.
+bool hle_callback_pending(void);
 
 // Quick state: callback queue and in-flight callback, DVD current directory,
 // skip-intro progress and card mount, as a fixed-size blob. The hle_gx_* pair

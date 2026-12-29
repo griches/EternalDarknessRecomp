@@ -3,9 +3,11 @@
 #include "host/compat.h"
 #include "host/sdk_map.h"
 #include "host/audio.h"
+#include "host/hle.h"
 #include "host/mmio.h"
 #ifdef ED_AURORA
 #include "gxruntime/aurora_backend.h"
+#include <SDL3/SDL_timer.h>
 #endif
 #include "gxruntime/interrupts.h"
 #include "gxruntime/si.h"
@@ -21,6 +23,7 @@
 
 // Guest globals / entry points.
 #define OS_CURRENT_CONTEXT 0x800000D4u  // OSContext* __OSCurrentContext
+#define OS_CURRENT_THREAD 0x800000E4u   // OSThread*, 0 while the scheduler idles
 #define OS_FPU_CONTEXT 0x800000D8u      // OSContext* __OSFPUContext, the FPU owner
 #define DISPATCH_INTERRUPT sdk_symbol_address("__OSDispatchInterrupt")  // (exc, context)
 #define EXC_EXTERNAL 4u                 // __OS_EXCEPTION_EXTERNAL_INTERRUPT
@@ -421,11 +424,57 @@ static void deliver_external(CPUState* cpu) {
 // driven by audio_poll's own work counter, not by this batched clock.
 // (INTERRUPT_POLL_INTERVAL + interrupt_poll_accum declared once above.)
 
+// With no thread ready to run, the OS scheduler spins in SelectThread (no
+// current thread, interrupts on) until an interrupt readies one. Most of every
+// frame is spent there, and run as written it holds a host core at full load.
+// Every interrupt comes from interrupt_poll and every callback from
+// hle_poll_callback, both on this thread, so nothing can end the wait while it
+// sleeps. ED_NO_IDLE_SLEEP=1: spin, as before.
+#define IDLE_SLEEP_NS 500000ull      // well inside a 5 ms audio DMA buffer
+#define IDLE_SLEEP_MIN_NS 100000ull  // nearer a retrace than this, just spin
+static bool guest_idle(CPUState* cpu) {
+#ifdef ED_AURORA
+    static u32 start, end;
+    static int on = -1;
+    if (on < 0) {
+        start = sdk_symbol_address("SelectThread");
+        end = sdk_symbol_address("__OSReschedule");  // the next function
+        on = getenv("ED_NO_IDLE_SLEEP") == NULL && start != 0u && end > start;
+    }
+    return on && cpu->pc >= start && cpu->pc < end && wall_clock &&
+           (cpu->msr & MSR_EE) != 0u && mem_read32(cpu, OS_CURRENT_THREAD) == 0u;
+#else
+    (void)cpu;
+    return false;
+#endif
+}
+
+static void idle_sleep(void) {
+#ifdef ED_AURORA
+    // A draw-done due within 250 us, a callback to run now, or guest time
+    // running as fast as it can: no sleep.
+    if (pe_finish_countdown != 0u || wall_speed > 1u || hle_callback_pending())
+        return;
+    u64 ns = IDLE_SLEEP_NS;
+    u64 deadline = 0;
+    if (dol_event_clock_next_deadline(&vi_clock.events, &deadline)) {
+        const u64 now = dol_vi_clock_now(&vi_clock);
+        const u64 left = deadline > now ? (deadline - now) * 50u / 3u : 0u;  // units are 50/3 ns
+        if (left < ns)
+            ns = left;
+    }
+    if (ns >= IDLE_SLEEP_MIN_NS)
+        SDL_DelayNS(ns);
+#endif
+}
+
 void interrupt_poll(CPUState* cpu) {
     if (!wall_clock)
         audio_poll(cpu);
 
-    if (++interrupt_poll_accum < INTERRUPT_POLL_INTERVAL)
+    // An idle visit already spans up to a thousand spins: poll after each.
+    const bool idle = guest_idle(cpu);
+    if (++interrupt_poll_accum < INTERRUPT_POLL_INTERVAL && !idle)
         return;
     const u64 units = interrupt_poll_accum;
     interrupt_poll_accum = 0;
@@ -527,8 +576,11 @@ void interrupt_poll(CPUState* cpu) {
     // unmasked source: __OSDispatchInterrupt loops over the PI cause bits.
     if (!(cpu->msr & MSR_EE))
         return;  // interrupts disabled; stay pending until the guest enables them
-    if (!dol_interrupts_external_pending(&interrupts))
+    if (!dol_interrupts_external_pending(&interrupts)) {
+        if (idle)
+            idle_sleep();
         return;  // no pending source is unmasked yet; wait
+    }
 
     if (getenv("ED_IRQ_LOG"))
         fprintf(stderr, "[irq] deliver cause=0x%08X mask=0x%08X pc=0x%08X\n",

@@ -145,6 +145,7 @@ folder, or the Mac app's
   for closer or further, and kept inside the room by the game's own collision)
   or *First person (beta)* (through their eyes, looking around with the right stick). Both hold still while you aim.
 - **New baked shadows** (below): the rooms' light and shadow redrawn sharp.
+- **Dynamic lights (beta)** (below): the rooms' lamps as real light, with moving shadows.
 - **Crisp game text**: the game's lettering redrawn in two styles, *Sharp* or
   *Tome* (old typefaces), or *Original* as on the disc.
 - **HD texture packs** in Dolphin's format, with anisotropic filtering (Options >
@@ -181,6 +182,7 @@ A controller works as it is; the keyboard works too. Two layouts and your own:
 | Reload | <img src="res/ui/glyphs/ink/xbox/west.png" width="30" alt="X"> | <img src="res/ui/glyphs/ink/xbox/rb.png" width="30" alt="RB"> | <img src="res/ui/glyphs/ink/kb/q.png" width="30" alt="Q"> |
 | Quickcast | <img src="res/ui/glyphs/ink/xbox/north.png" width="30" alt="Y"> | <img src="res/ui/glyphs/ink/xbox/north.png" width="30" alt="Y"> | <img src="res/ui/glyphs/ink/kb/i.png" width="30" alt="I"> |
 | Spells | <img src="docs/glyphs/dpad.png" width="30" alt="D-pad"> | <img src="docs/glyphs/dpad.png" width="30" alt="D-pad"> | <img src="res/ui/glyphs/ink/kb/arrows.png" width="30" alt="Arrow keys"> |
+| Swap weapon / torch (European disc) | none (set one in Button mapping) | <img src="res/ui/glyphs/ink/xbox/lb.png" width="30" alt="LB"> | <img src="res/ui/glyphs/ink/kb/x.png" width="30" alt="X"> |
 | Game's pause menu | <img src="res/ui/glyphs/ink/xbox/start.png" width="30" alt="Menu"> | <img src="res/ui/glyphs/ink/xbox/start.png" width="30" alt="Menu"> | <img src="res/ui/glyphs/ink/kb/enter.png" width="30" alt="Enter"> |
 | Fast-forward a cutscene (hold) | <img src="res/ui/glyphs/ink/xbox/rb.png" width="30" alt="RB"> | <img src="res/ui/glyphs/ink/xbox/rb.png" width="30" alt="RB"> | <img src="res/ui/glyphs/ink/kb/tab.png" width="30" alt="Tab"> |
 | This port's menu (saves, options) | <img src="res/ui/glyphs/ink/xbox/back.png" width="30" alt="View"> | <img src="res/ui/glyphs/ink/xbox/back.png" width="30" alt="View"> | <img src="res/ui/glyphs/ink/kb/escape.png" width="30" alt="Esc"> |
@@ -204,6 +206,23 @@ the compression blocks are evened out and edges are doubled along their own
 direction, so light and shadow keep clean edges; the small maps on the walls are
 smoothed instead. **Original** shows them as on the disc. The change shows as soon
 as you switch.
+
+## Dynamic lights (beta)
+
+**Options > Graphics > Dynamic lights** (off by default, *Painted*):
+
+- **Moving shadows**: the painted light stays, less what a moving body blocks.
+- **Fully dynamic**: the room's lamps are real lights with shadows, in place of
+  the paint, in the rooms where they explain it well enough; the others get
+  moving shadows.
+- **Dramatic**: the same with deeper shade, stronger lamps, light in the air and
+  spells that light the room. **Candles** then puts candles in place of the
+  mansion's lamps (bulbs and chandeliers stay). Spell light and candles are for
+  the European disc only so far, and it is the only one all of this was tested on.
+
+`res/room_lights.bin` has each room's lamps, worked out once from the room's own
+light maps and light grid, and `res/candles.bin` how far to move the lamps' points.
+A relit surface shows its painted light until its shader is compiled.
 
 ## Playing
 

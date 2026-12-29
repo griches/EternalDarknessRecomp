@@ -1,5 +1,5 @@
 diff --git a/backends/aurora/aurora_backend.cpp b/backends/aurora/aurora_backend.cpp
-index d94f811..4a50f4f 100644
+index d94f811..85e8178 100644
 --- a/backends/aurora/aurora_backend.cpp
 +++ b/backends/aurora/aurora_backend.cpp
 @@ -19,9 +19,25 @@
@@ -28,7 +28,7 @@ index d94f811..4a50f4f 100644
  
  #include <gx/fifo.hpp>
  #include <gx/gx.hpp>
-@@ -30,25 +46,94 @@
+@@ -30,25 +46,108 @@
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
@@ -65,7 +65,21 @@ index d94f811..4a50f4f 100644
 +namespace aurora::gfx::ssao {
 +void set_strength(float strength) noexcept;
 +}
++namespace aurora::gfx::room_light {
++struct Room {  // as in gfx/room_light.hpp
++    const float* lamps;
++    const float* glass;
++    const uint32_t* soft;
++    int lampCount, glassCount;
++    int dim[3];
++    float lo[3], step[3], top;
++    float surface[4];
++};
++void set_room(const Room* room, int mode) noexcept;
++void set_surfaces(const void* data, size_t size) noexcept;
++}
 +namespace aurora::webgpu {
++void cache_keep_unused(bool keep);
 +void set_hdr(bool on) noexcept;
 +bool hdr_available() noexcept;
 +}
@@ -123,7 +137,7 @@ index d94f811..4a50f4f 100644
  // Forward for continuous EFB readback attach (fork-internal).
  namespace aurora::gfx::efb_readback {
  void set_continuous(bool enabled) noexcept;
-@@ -57,10 +142,24 @@ bool peek(const std::uint8_t** rgba, std::uint32_t* width,
+@@ -57,10 +156,24 @@ bool peek(const std::uint8_t** rgba, std::uint32_t* width,
            std::uint32_t* height) noexcept;
  } // namespace aurora::gfx::efb_readback
  
@@ -149,7 +163,7 @@ index d94f811..4a50f4f 100644
  bool g_graphics_log = false;
  bool g_force_untextured = false;
  bool g_gx_core_enabled = true; // gxcore is the default renderer; DOL_GX_CORE=0 opts out
-@@ -79,9 +178,213 @@ SDL_AudioStream* g_audio_stream = nullptr;
+@@ -79,9 +192,213 @@ SDL_AudioStream* g_audio_stream = nullptr;
  bool g_audio_playing = false;
  int g_audio_prebuffer_ms = 40;
  int g_audio_max_queue_ms = 250;
@@ -363,7 +377,7 @@ index d94f811..4a50f4f 100644
  struct PendingTextureMetadata {
      bool valid = false;
      const void* data = nullptr;
-@@ -112,6 +415,32 @@ std::array<PendingTlutMetadata, 20> g_pending_tluts{};
+@@ -112,6 +429,32 @@ std::array<PendingTlutMetadata, 20> g_pending_tluts{};
  // validating sink checked. The live Aurora path stays authoritative; this only
  // proves the consumer survives real FIFO traffic ahead of renderer cutover.
  gxruntime::aurora_recomp::RetailGxFrontend g_shadow_frontend;
@@ -396,7 +410,7 @@ index d94f811..4a50f4f 100644
  gxruntime::aurora_recomp::ConsumingAuroraRenderSink g_shadow_packet_sink;
  bool g_shadow_frontend_enabled = false;
  bool g_shadow_frontend_failed = false;
-@@ -124,9 +453,17 @@ bool g_shadow_frontend_failed = false;
+@@ -124,9 +467,17 @@ bool g_shadow_frontend_failed = false;
  gxruntime::gxcore::GxCoreSink g_core_sink;
  unsigned long long g_core_submitted = 0;
  unsigned long long g_core_rejected = 0;
@@ -414,7 +428,7 @@ index d94f811..4a50f4f 100644
      if (aurora::gfx::gxcore::submit_draw_plan(plan))
          ++g_core_submitted;
      else
-@@ -244,6 +581,7 @@ void log_callback(AuroraLogLevel level, const char* module, const char* message,
+@@ -244,6 +595,7 @@ void log_callback(AuroraLogLevel level, const char* module, const char* message,
  }
  
  void poll_events() {
@@ -422,7 +436,7 @@ index d94f811..4a50f4f 100644
      const AuroraEvent* event = aurora_update();
      while (event != nullptr && event->type != AURORA_NONE) {
          if (event->type == AURORA_EXIT)
-@@ -379,13 +717,39 @@ unsigned long long g_trace_present_scope_frame = 0ull;
+@@ -379,13 +731,39 @@ unsigned long long g_trace_present_scope_frame = 0ull;
  bool g_trace_frame_begun = false;
  unsigned long long g_trace_frames_recorded = 0ull;
  gxruntime::aurora_recomp::trace::TraceWriter g_trace_writer;
@@ -469,7 +483,7 @@ index d94f811..4a50f4f 100644
  
  unsigned long long trace_current_frame() {
      return g_trace_present_scope_frame != 0ull ? g_trace_present_scope_frame
-@@ -435,6 +799,17 @@ bool trace_should_record() {
+@@ -435,6 +813,17 @@ bool trace_should_record() {
          g_trace_writer.frame_begin(static_cast<u32>(frame));
          g_trace_frame_begun = true;
          ++g_trace_frames_recorded;
@@ -487,7 +501,7 @@ index d94f811..4a50f4f 100644
      }
      return true;
  }
-@@ -442,18 +817,46 @@ bool trace_should_record() {
+@@ -442,18 +831,46 @@ bool trace_should_record() {
  void trace_record_mem_update(u32 address, u32 size, const void* data) {
      if (size == 0 || data == nullptr || !trace_should_record())
          return;
@@ -543,7 +557,7 @@ index d94f811..4a50f4f 100644
  }
  
  void trace_close_and_log() {
-@@ -491,6 +894,10 @@ void trace_on_present() {
+@@ -491,6 +908,10 @@ void trace_on_present() {
          trace_close_and_log();
      g_trace_present_scope_frame = 0ull;
      g_trace_frame_begun = false;
@@ -554,7 +568,7 @@ index d94f811..4a50f4f 100644
  }
  // ---------------------------------------------------------------------------
  
-@@ -514,11 +921,64 @@ void shadow_frontend_set_array(u32 attr, u32 guest_address, u8 stride) {
+@@ -514,11 +935,64 @@ void shadow_frontend_set_array(u32 attr, u32 guest_address, u8 stride) {
      }
  }
  
@@ -619,7 +633,7 @@ index d94f811..4a50f4f 100644
      const void* data = nullptr;
      u32 available = 0;
      if (!g_guest_address_resolver(g_guest_address_resolver_user, address, size,
-@@ -587,6 +1047,45 @@ void shadow_frontend_call_display_list(const void* data, u32 size) {
+@@ -587,6 +1061,45 @@ void shadow_frontend_call_display_list(const void* data, u32 size) {
      }
  }
  
@@ -665,7 +679,7 @@ index d94f811..4a50f4f 100644
  void shadow_frontend_write(u64 value, u8 size) {
      if (!g_shadow_frontend_enabled || g_shadow_frontend_failed)
          return;
-@@ -615,24 +1114,7 @@ void shadow_frontend_write(u64 value, u8 size) {
+@@ -615,24 +1128,7 @@ void shadow_frontend_write(u64 value, u8 size) {
      }
      const std::span<const std::uint8_t> fragment(bytes, size);
      if (g_gx_core_enabled) {
@@ -691,7 +705,7 @@ index d94f811..4a50f4f 100644
          return;
      }
      if (!g_shadow_frontend.write_fifo(fragment) ||
-@@ -842,133 +1324,1448 @@ void shadow_transform_observer(
+@@ -842,130 +1338,1445 @@ void shadow_transform_observer(
      }
  }
  #endif
@@ -1006,9 +1020,7 @@ index d94f811..4a50f4f 100644
 +        if (!g_free.empty()) {
 +            next = std::move(g_free.back());
 +            g_free.pop_back();
-         }
--        std::fprintf(stderr, "[trace] recording armed path=%s frames=%llu:%llu\n",
--                     g_trace_path.c_str(), g_trace_first_frame,
++        }
 +    }
 +    g_cv_main.notify_one();
 +    g_open = std::move(next);
@@ -2247,13 +2259,10 @@ index d94f811..4a50f4f 100644
 +                             "DOL_AURORA_RECOMP_TRACE_FRAMES=%s (want A:B); "
 +                             "recording all frames\n",
 +                             trace_window);
-+        }
-+        std::fprintf(stderr, "[trace] recording armed path=%s frames=%llu:%llu\n",
-+                     g_trace_path.c_str(), g_trace_first_frame,
-                      g_trace_last_frame);
-     }
-     // 63/Mfin default flip: gxcore is the renderer. Opt out only with
-@@ -1039,85 +2836,369 @@ bool dol_aurora_initialize(int argc, char** argv,
+         }
+         std::fprintf(stderr, "[trace] recording armed path=%s frames=%llu:%llu\n",
+                      g_trace_path.c_str(), g_trace_first_frame,
+@@ -1039,85 +2850,407 @@ bool dol_aurora_initialize(int argc, char** argv,
      g_audio_low_log_push = 0;
      g_audio_sample_rate = 32000;
  
@@ -2501,6 +2510,44 @@ index d94f811..4a50f4f 100644
 +#endif
 +}
 +
++void dol_aurora_set_room_light(const DolRoomLight* room, int mode) {
++#if GXRUNTIME_HAS_AURORA_RECOMP
++    if (room == nullptr) {
++        aurora::gfx::room_light::set_room(nullptr, mode);
++        return;
++    }
++    aurora::gfx::room_light::Room r{
++        .lamps = room->lamps, .glass = room->glass, .soft = room->soft, .lampCount = room->lamp_count, .glassCount = room->glass_count,
++        .top = room->top};
++    for (int i = 0; i < 3; i++) {
++        r.dim[i] = room->dim[i];
++        r.lo[i] = room->lo[i];
++        r.step[i] = room->step[i];
++    }
++    for (int i = 0; i < 4; i++)
++        r.surface[i] = room->surface[i];
++    aurora::gfx::room_light::set_room(&r, mode);
++#else
++    (void)room, (void)mode;
++#endif
++}
++
++void dol_aurora_keep_room_shaders(bool keep) {
++#if GXRUNTIME_HAS_AURORA_RECOMP
++    aurora::webgpu::cache_keep_unused(keep);
++#else
++    (void)keep;
++#endif
++}
++
++void dol_aurora_set_surfaces(const void* data, size_t size) {
++#if GXRUNTIME_HAS_AURORA_RECOMP
++    aurora::gfx::room_light::set_surfaces(data, size);
++#else
++    (void)data, (void)size;
++#endif
++}
++
 +void dol_aurora_set_hdr(bool on) {
 +    aurora::webgpu::set_hdr(on);
 +}
@@ -2691,7 +2738,7 @@ index d94f811..4a50f4f 100644
          aurora::gfx::efb_readback::set_continuous(true);
          aurora_request_framebuffer_readback();
      }
-@@ -1169,8 +3250,11 @@ void aurora_backend_present(void) {
+@@ -1169,8 +3302,11 @@ void aurora_backend_present(void) {
      // gxcore accumulates the frame's draws as their spans complete; the final
      // pending draw is only planned at the frame boundary. Submit it into the
      // still-open Aurora frame before end_frame flushes the command list.
@@ -2704,7 +2751,7 @@ index d94f811..4a50f4f 100644
      // TEMP DIAG: per-frame gxcore gap-counter deltas so a live
      // goal celebration reveals which skip reason dominates (missing_vcd /
      // "projection never captured" vertex_decode_failures / cull_all_draws vs.
-@@ -1197,12 +3281,21 @@ void aurora_backend_present(void) {
+@@ -1197,12 +3333,21 @@ void aurora_backend_present(void) {
      }
  #endif
      if (g_frame_open) {
@@ -2728,7 +2775,7 @@ index d94f811..4a50f4f 100644
          const std::uint8_t* rgba = nullptr;
          std::uint32_t w = 0;
          std::uint32_t h = 0;
-@@ -1212,6 +3305,128 @@ void aurora_backend_present(void) {
+@@ -1212,6 +3357,128 @@ void aurora_backend_present(void) {
          }
      }
      ++g_present_count;
@@ -2857,7 +2904,7 @@ index d94f811..4a50f4f 100644
      if (g_frame_pacing_log &&
          (g_present_count <= 10 || (g_present_count % 60) == 0)) {
          const AuroraStats* stats = aurora_get_stats();
-@@ -1432,6 +3647,7 @@ void aurora_backend_present(void) {
+@@ -1432,6 +3699,7 @@ void aurora_backend_present(void) {
      const unsigned long long present_fifo = g_fifo_bytes;
      g_fifo_bytes = 0;
      poll_events();
@@ -2865,7 +2912,7 @@ index d94f811..4a50f4f 100644
      if (!g_should_quit) {
          g_frame_open = aurora_begin_frame();
  #if GXRUNTIME_HAS_AURORA_RECOMP
-@@ -1482,7 +3698,13 @@ void aurora_backend_gx_write(u64 value, u8 size) {
+@@ -1482,7 +3750,13 @@ void aurora_backend_gx_write(u64 value, u8 size) {
          return;
      g_fifo_bytes += size;
  #if GXRUNTIME_HAS_AURORA_RECOMP
@@ -2880,7 +2927,7 @@ index d94f811..4a50f4f 100644
      // Record AFTER the shadow write so MEM_UPDATEs its resolves emitted
      // precede this GX_WRITE in the trace (replay reads them first), and
      // BEFORE the live-Aurora forwarding below so the pristine value is
-@@ -1673,6 +3895,7 @@ void aurora_backend_set_guest_address_resolver(
+@@ -1673,6 +3947,7 @@ void aurora_backend_set_guest_address_resolver(
              &frontend_resolver, frontend_guest_address_resolver_bridge,
              nullptr);
          g_shadow_frontend.reset(&frontend_resolver);
@@ -2888,7 +2935,7 @@ index d94f811..4a50f4f 100644
          g_shadow_frontend.set_packet_drain_enabled(g_shadow_frontend_enabled);
          g_shadow_packet_sink.reset();
          // Resolve packet guest addresses to host bytes through the frontend's
-@@ -1737,6 +3960,7 @@ void aurora_backend_set_xfb_black(bool black) {
+@@ -1737,6 +4012,7 @@ void aurora_backend_set_xfb_black(bool black) {
  }
  
  bool aurora_backend_pad_init(void) {
@@ -2896,7 +2943,7 @@ index d94f811..4a50f4f 100644
      if (PADInit() == FALSE)
          return false;
  
-@@ -1780,6 +4004,7 @@ bool aurora_backend_pad_init(void) {
+@@ -1780,6 +4056,7 @@ bool aurora_backend_pad_init(void) {
  }
  
  u32 aurora_backend_pad_read(DolPadState state[4]) {
@@ -2904,7 +2951,7 @@ index d94f811..4a50f4f 100644
      PADStatus status[4]{};
      const u32 motor_mask = PADRead(status);
      for (u32 i = 0; i < 4; i++) {
-@@ -1796,22 +4021,41 @@ u32 aurora_backend_pad_read(DolPadState state[4]) {
+@@ -1796,22 +4073,41 @@ u32 aurora_backend_pad_read(DolPadState state[4]) {
              .error = status[i].err,
          };
      }
@@ -2946,7 +2993,7 @@ index d94f811..4a50f4f 100644
      PADSetSpec(spec);
  }
  
-@@ -1841,13 +4085,16 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+@@ -1841,13 +4137,16 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
          return;
      const int bytes_per_second =
          static_cast<int>(g_audio_sample_rate) * 2 * static_cast<int>(sizeof(s16));
@@ -2965,7 +3012,7 @@ index d94f811..4a50f4f 100644
      while (queued > max_queued_bytes && waited_ms < 20u) {
          g_audio_throttle_count++;
          if (g_audio_queue_log &&
-@@ -1860,11 +4107,51 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+@@ -1860,11 +4159,51 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
                           max_queued_bytes);
          SDL_Delay(1);
          waited_ms++;
@@ -3017,7 +3064,7 @@ index d94f811..4a50f4f 100644
      if (g_audio_queue_log &&
          (g_audio_push_count <= 16 || (g_audio_push_count % 4000) == 0 ||
           (low_queue && g_audio_push_count - g_audio_low_log_push >= 4000))) {
-@@ -1876,6 +4163,21 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+@@ -1876,6 +4215,21 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
                       g_audio_push_count, queued, queued + bytes,
                       g_audio_playing ? 1u : 0u, g_audio_throttle_count);
      }
@@ -3039,7 +3086,7 @@ index d94f811..4a50f4f 100644
      if (!SDL_PutAudioStreamData(g_audio_stream, samples, bytes))
          std::fprintf(stderr, "[audio] failed to queue samples: %s\n", SDL_GetError());
      else if (!g_audio_playing && queued + bytes >= prebuffer_bytes) {
-@@ -1886,10 +4188,455 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+@@ -1886,10 +4240,455 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
      }
  }
  
@@ -3495,7 +3542,7 @@ index d94f811..4a50f4f 100644
      const DolPlatformOps ops = {
          .should_quit = aurora_backend_should_quit,
          .present = aurora_backend_present,
-@@ -1918,6 +4665,7 @@ void install_platform_ops() {
+@@ -1918,6 +4717,7 @@ void install_platform_ops() {
          .audio_set_sample_rate = aurora_backend_audio_set_sample_rate,
          .audio_push = aurora_backend_audio_push,
      };
@@ -3504,16 +3551,17 @@ index d94f811..4a50f4f 100644
  }
  } // namespace
 diff --git a/graphics/aurora/cmake/aurora_gx.cmake b/graphics/aurora/cmake/aurora_gx.cmake
-index 349237d..1e02077 100644
+index 349237d..3fabc40 100644
 --- a/graphics/aurora/cmake/aurora_gx.cmake
 +++ b/graphics/aurora/cmake/aurora_gx.cmake
-@@ -67,6 +67,10 @@ if (TARGET GXRuntime::gxcore)
+@@ -67,6 +67,11 @@ if (TARGET GXRuntime::gxcore)
      target_sources(aurora_gx PRIVATE
          lib/gfx/gxcore_draw.cpp
          lib/gfx/gxcore_draw.hpp
 +        lib/gfx/interp.cpp
 +        lib/gfx/glow.cpp
 +        lib/gfx/ssao.cpp
++        lib/gfx/room_light.cpp
 +        lib/gfx/interp.hpp
      )
      # gxcore + gxruntime (E7 YUYV encode symbols used by display-copy RAM path).
@@ -4662,7 +4710,7 @@ index 421bd9e..69b25fd 100644
 +bool DisplayShowsHDR(SDL_Window*) { return true; }  // EDR: SDR white stays 1.0, any display
  } // namespace aurora::webgpu::utils
 diff --git a/graphics/aurora/lib/gfx/common.cpp b/graphics/aurora/lib/gfx/common.cpp
-index a64dd2d..7ec4e48 100644
+index a64dd2d..6bc2af1 100644
 --- a/graphics/aurora/lib/gfx/common.cpp
 +++ b/graphics/aurora/lib/gfx/common.cpp
 @@ -10,6 +10,10 @@
@@ -4676,8 +4724,11 @@ index a64dd2d..7ec4e48 100644
  #endif
  #ifdef AURORA_ENABLE_RMLUI
  #include "../rmlui/pipeline.hpp"
-@@ -22,9 +26,15 @@
+@@ -20,11 +24,18 @@
+ #include "tex_palette_conv.hpp"
+ #include "texture_replacement.hpp"
  #include "texture.hpp"
++#include "room_light.hpp"
  #include "../window.hpp"
  
 +#include <algorithm>
@@ -4692,17 +4743,18 @@ index a64dd2d..7ec4e48 100644
  #include <mutex>
  #include <optional>
  #include <ranges>
-@@ -207,6 +217,9 @@ struct RenderPass {
+@@ -207,6 +218,10 @@ struct RenderPass {
    plane_capture::Key planeKey{};
    plane_capture::CopyMeta planeCopy{};
    bool sealed = false;
 +  bool composeGlow = false; // add the glow to resolveTarget (glow.hpp)
 +  bool glowScene = false;   // the 3D scene ends here: ambient occlusion, then the glow's scene
 +  ssao::Scene ssaoScene;
++  room_light::Pass room;    // the room's lamps, if it draws a room they light
    std::vector<tex_palette_conv::ConvRequest> paletteConvs;
  };
  
-@@ -253,6 +266,10 @@ static std::array<FramePacket, FrameSlotCount> g_framePackets;
+@@ -253,6 +268,10 @@ static std::array<FramePacket, FrameSlotCount> g_framePackets;
  static FramePacket* g_recordingFrame = nullptr;
  static size_t g_recordingFrameSlot = 0;
  static uint64_t g_nextFrameId = 1;
@@ -4713,7 +4765,7 @@ index a64dd2d..7ec4e48 100644
  static render_worker::FrameSlotPool g_frameSlots{FrameSlotCount};
  static render_worker::FrameSlotPool g_stagingSlots{StagingBufferCount};
  static u32 g_currentRenderPass = UINT32_MAX;
-@@ -338,6 +355,8 @@ static void wait_for_gpu_progress(std::chrono::nanoseconds sleepDuration) {
+@@ -338,6 +357,8 @@ static void wait_for_gpu_progress(std::chrono::nanoseconds sleepDuration) {
    std::this_thread::sleep_for(sleepDuration);
  }
  
@@ -4722,19 +4774,101 @@ index a64dd2d..7ec4e48 100644
  static void pace_frame_start() {
    ZoneScopedN("Frame start pacing");
    if (g_frameSlots.free_count() == FrameSlotCount) {
-@@ -475,8 +494,10 @@ static void seal_pass(FramePacket& frame, uint32_t passIndex) {
+@@ -475,8 +496,11 @@ static void seal_pass(FramePacket& frame, uint32_t passIndex) {
  }
  
  static void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op);
 -static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo, uint32_t passIndex);
+-static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, const RenderPass& passInfo);
 +static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo, uint32_t passIndex,
 +                   bool replay = false);
- static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, const RenderPass& passInfo);
++static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, const RenderPass& passInfo,
++                        const room_light::Pass* room = nullptr);
 +static void render_glow_pass(wgpu::CommandEncoder& cmd, const RenderPass& passInfo, bool emit);
  static void expire_cached_bind_groups();
  static void push_command(CommandType type, const Command::Data& data);
  
-@@ -652,6 +673,26 @@ gx::DrawData* get_last_draw_command() {
+@@ -494,7 +518,79 @@ static void enqueue_op(FramePacket& frame, size_t frameSlot, uint32_t opIndex) {
+   });
+ }
+ 
++#ifdef AURORA_ENABLE_GXCORE
++// GXRuntime recomp patch: a pass whose room the lamps light (room_light.hpp)
++// takes along every draw that casts a shadow: its own, and those of the passes
++// before it since the EFB's depth was cleared.
++static void attach_room(FramePacket& frame, uint32_t passIndex) {
++  const auto& lamps = room_light::g_frame;
++  if (passIndex >= frame.renderPasses.size() || lamps.number != g_frameIndex || !lamps.on || lamps.camera == UINT32_MAX)
++    return;
++  auto& pass = frame.renderPasses[passIndex];
++  if (pass.sealed || pass.offscreen || pass.colorView.Get() != webgpu::g_frameBuffer.view.Get())
++    return;
++  const auto is_draw = [](const Command& c) { return c.type == CommandType::Draw && c.data.draw.type == ShaderType::GXCore; };
++  const bool lit = std::any_of(pass.commands.begin(), pass.commands.end(), [&](const Command& c) {
++    return is_draw(c) && c.data.draw.gxcore.relitPipeline != 0;
++  });
++  if (!lit)
++    return;
++  pass.room.on = true;
++  pass.room.frame = lamps;
++  for (uint32_t i = passIndex + 1; i-- > 0;) {
++    const auto& from = frame.renderPasses[i];
++    if (from.offscreen || from.colorView.Get() != pass.colorView.Get())
++      continue;
++    for (const auto& c : from.commands) {
++      if (!is_draw(c) || (c.data.draw.gxcore.room & gxcore::DrawData::kCasts) == 0)
++        continue;
++      const auto& d = c.data.draw.gxcore;
++      pass.room.casters.push_back({d.vertRange.offset, d.vertRange.size, d.idxRange.offset, d.idxRange.size, d.indexCount,
++                                   d.uniformRange.offset, d.sharedUniformRange.offset,
++                                   (d.room & gxcore::DrawData::kRoom) != 0, (d.room & gxcore::DrawData::kSkinned) != 0});
++    }
++    if (from.clearDepth)
++      break;
++  }
++  auto& casters = pass.room.casters;
++  // Only bodies since the clear: the room's maps are not made anew from nothing.
++  if (std::none_of(casters.begin(), casters.end(), [](const auto& c) { return c.room; })) {
++    pass.room.frame.still = pass.room.frame.stillEnd;
++    pass.room.frame.spell = pass.room.frame.tiles;
++  }
++  for (auto& c : casters)
++    if (!c.room)
++      room_light::find_maps(c);
++  // The frame's second pass with the same bodies has the maps of the first.
++  const auto rooms = std::count_if(casters.begin(), casters.end(), [](const auto& c) { return c.room; });
++  static uint32_t s_frame = UINT32_MAX;
++  static std::ptrdiff_t s_rooms = 0;
++  static std::vector<std::pair<uint32_t, uint32_t>> s_bodies;
++  std::vector<std::pair<uint32_t, uint32_t>> bodies;
++  for (const auto& c : casters)
++    if (!c.room)
++      bodies.emplace_back(c.indices, c.count);
++  std::sort(bodies.begin(), bodies.end());
++  if (std::exchange(s_frame, lamps.number) == lamps.number) {
++    pass.room.drawn = bodies == s_bodies;
++    if (rooms <= s_rooms) {
++      pass.room.frame.still = pass.room.frame.stillEnd;  // made once a frame, with all of the room
++      pass.room.frame.spell = pass.room.frame.tiles;
++    } else {
++      pass.room.drawn = false;
++    }
++  } else {
++    s_rooms = 0;
++  }
++  s_rooms = std::max(s_rooms, rooms);
++  s_bodies = std::move(bodies);
++}
++#endif
++
+ static void enqueue_pass(FramePacket& frame, size_t frameSlot, uint32_t passIndex) {
++#ifdef AURORA_ENABLE_GXCORE
++  attach_room(frame, passIndex);
++#endif
+   seal_pass(frame, passIndex);
+   const auto opIndex = static_cast<uint32_t>(frame.ops.size());
+   frame.ops.emplace_back(capture_frame_op(frame, FrameOpType::RenderPass, passIndex));
+@@ -652,6 +748,26 @@ gx::DrawData* get_last_draw_command() {
    return &last.data.draw.gx;
  }
  
@@ -4761,7 +4895,7 @@ index a64dd2d..7ec4e48 100644
  static void push_draw_command(ShaderDrawCommand data) {
    push_command(CommandType::Draw, Command::Data{.draw = data});
    ++g_drawCallCount;
-@@ -692,9 +733,10 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
+@@ -692,9 +808,10 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
  
  void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
                     Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
@@ -4773,13 +4907,15 @@ index a64dd2d..7ec4e48 100644
    // GPNF §7: if plane capture armed for this copy, tag the pass for pre-resolve
    // EFB color + depth snapshot at encode time.
    {
-@@ -781,6 +823,65 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
+@@ -781,6 +898,67 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
    push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
  }
  
 +// The scene's viewport (the last full-size 3D draw's) and depth range, as
 +// render_pass sets them.
 +static Viewport g_sceneViewport;
++static bool g_photoReplay = false;  // render worker: photo mode's held frame is being drawn
++static PhotoView g_photoView;       // ... with this camera
 +
 +void note_scene_viewport() { g_sceneViewport = g_cachedViewport; }
 +
@@ -4839,7 +4975,7 @@ index a64dd2d..7ec4e48 100644
  void queue_palette_conv(tex_palette_conv::ConvRequest req) {
    auto& renderPass = current_render_passes()[g_currentRenderPass];
    ASSERT(!renderPass.sealed, "Attempted to append palette conversion to sealed render pass {}", g_currentRenderPass);
-@@ -1271,6 +1372,9 @@ bool begin_frame() {
+@@ -1271,6 +1449,9 @@ bool begin_frame() {
    push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
    push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
    begin_pipeline_frame();
@@ -4849,7 +4985,7 @@ index a64dd2d..7ec4e48 100644
    render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
      static constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
      g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
-@@ -1309,7 +1413,373 @@ void finish() {
+@@ -1309,7 +1490,378 @@ void finish() {
    }
  }
  
@@ -4902,6 +5038,7 @@ index a64dd2d..7ec4e48 100644
 +  bool hold = false;          // this frame becomes the held one
 +  bool drop = false;          // let the held one go
 +  interp::Uniforms uniforms;  // replay the held frame with these
++  PhotoView view;             // ... which are for this camera
 +  std::string savePath;       // ... and save its picture there
 +};
 +
@@ -5019,6 +5156,7 @@ index a64dd2d..7ec4e48 100644
 +  }
 +  if (g_ready.load() && g_uniformSize != 0) {
 +    work.uniforms = interp::photo_build(g_uniformSize, projection, &g_view, g_view.hideHud, flare);
++    work.view = g_view;
 +    work.savePath = std::move(g_savePath);
 +    g_savePath.clear();
 +  }
@@ -5111,7 +5249,10 @@ index a64dd2d..7ec4e48 100644
 +  static constexpr wgpu::CommandEncoderDescriptor Descriptor{.label = "Photo replay encoder"};
 +  auto cmd = g_device.CreateCommandEncoder(&Descriptor);
 +  g_queue.WriteBuffer(g_uniformBuffer, 0, work.uniforms->data(), work.uniforms->size());
++  g_photoView = work.view;
++  g_photoReplay = true;
 +  encode_between(cmd, g_packet, false);
++  g_photoReplay = false;
 +  std::function<void()> read = work.savePath.empty() ? std::function<void()>{} : save(cmd, work.savePath);
 +  const auto buffer = cmd.Finish();
 +  g_queue.Submit(1, &buffer);
@@ -5224,7 +5365,7 @@ index a64dd2d..7ec4e48 100644
    ZoneScoped;
    ASSERT(!g_inOffscreen, "end_frame called while offscreen rendering is active");
    ASSERT(g_currentRenderPass == UINT32_MAX, "end_frame called before finish finalized the current render pass");
-@@ -1320,6 +1790,7 @@ void end_frame(EndFrameCallback callback) {
+@@ -1320,6 +1872,7 @@ void end_frame(EndFrameCallback callback) {
      TracyPlot("aurora: cpuFrameTimeMs", cpuFrameTimeMs);
    }
    auto& frame = current_frame_packet();
@@ -5232,7 +5373,7 @@ index a64dd2d..7ec4e48 100644
    frame.stats.drawCallCount = g_drawCallCount;
    frame.stats.mergedDrawCallCount = g_mergedDrawCallCount;
    frame.stats.lastVertSize = frame.verts.size();
-@@ -1352,12 +1823,37 @@ void end_frame(EndFrameCallback callback) {
+@@ -1352,12 +1905,37 @@ void end_frame(EndFrameCallback callback) {
  #endif
  
    const size_t stagingSlot = frame.stagingBuffer;
@@ -5271,7 +5412,7 @@ index a64dd2d..7ec4e48 100644
      packet = {};
      g_stats.drawCallCount = stats.drawCallCount;
      g_stats.mergedDrawCallCount = stats.mergedDrawCallCount;
-@@ -1367,7 +1863,12 @@ void end_frame(EndFrameCallback callback) {
+@@ -1367,7 +1945,12 @@ void end_frame(EndFrameCallback callback) {
      g_stats.lastStorageSize = stats.lastStorageSize;
      g_stats.lastTextureUploadSize = stats.lastTextureUploadSize;
      if (callback) {
@@ -5285,7 +5426,7 @@ index a64dd2d..7ec4e48 100644
      }
      g_frameSlots.release(frameSlot);
      expire_cached_bind_groups();
-@@ -1561,7 +2062,46 @@ static void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const Frame
+@@ -1561,7 +2144,46 @@ static void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const Frame
    }
  }
  
@@ -5333,7 +5474,7 @@ index a64dd2d..7ec4e48 100644
    ZoneScoped;
    if (!passInfo.sealed) {
      return;
-@@ -1570,7 +2110,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -1570,7 +2192,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
    for (const auto& conv : passInfo.paletteConvs) {
      tex_palette_conv::run(cmd, conv);
    }
@@ -5342,9 +5483,22 @@ index a64dd2d..7ec4e48 100644
      // Skip intermediate EFB render passes without observable output.
      return;
    }
-@@ -1622,15 +2162,30 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -1619,18 +2241,46 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+       .timestampWrites = webgpu::gpu_prof::pass_writes(label),
+   };
+ 
++#ifdef AURORA_ENABLE_GXCORE
++  const room_light::Pass* const room = passInfo.room.on ? &passInfo.room : nullptr;
++  if (room != nullptr)
++    room_light::encode(cmd, *room);
++  else if (passInfo.colorView.Get() == webgpu::g_frameBuffer.view.Get())
++    room_light::rest();
++#else
++  const room_light::Pass* const room = nullptr;
++#endif
    auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
-   render_pass(pass, frame, passInfo);
+-  render_pass(pass, frame, passInfo);
++  render_pass(pass, frame, passInfo, room);
    pass.End();
 +  if (passInfo.colorView.Get() == webgpu::g_frameBuffer.view.Get()) {
 +    render_glow_pass(cmd, passInfo, false);
@@ -5356,6 +5510,10 @@ index a64dd2d..7ec4e48 100644
 +  if (passInfo.glowScene && !glow::movie_playing())
 +    ssao::apply(cmd, passInfo.ssaoScene, passInfo.colorView, passInfo.resolveView, passInfo.depthStencilView,
 +                passInfo.copySourceView, passInfo.targetSize, passInfo.msaaSamples);
++  if (passInfo.glowScene && !glow::movie_playing() && passInfo.room.on)
++    room_light::air(cmd, passInfo.room, passInfo.ssaoScene, passInfo.colorView, passInfo.resolveView,
++                    passInfo.depthStencilView, passInfo.targetSize, passInfo.msaaSamples,
++                    g_photoReplay ? &g_photoView : nullptr);
 +  if (passInfo.glowScene && passInfo.copySourceView)
 +    glow::take_scene(cmd, passInfo.copySourceView, passInfo.targetSize, passInfo.msaaSamples);
 +#endif
@@ -5375,7 +5533,7 @@ index a64dd2d..7ec4e48 100644
      depth_peek::encode_frame_snapshot(cmd, passInfo.copySourceDepthView, passInfo.targetSize, passInfo.msaaSamples);
    }
  
-@@ -1682,9 +2237,88 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -1682,7 +2332,86 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
        };
        cmd.CopyTextureToTexture(&src, &dst, &size);
      }
@@ -5384,9 +5542,9 @@ index a64dd2d..7ec4e48 100644
 +      glow::compose(cmd, passInfo.resolveTarget->attachmentTextureView, passInfo.resolveTarget->format,
 +                    passInfo.copySourceView);
 +#endif
-   }
- }
- 
++  }
++}
++
 +// GXRuntime recomp patch: an EFB pass's draws that add light, again into the
 +// glow buffer (glow.hpp), tested against the pass's depth without writing it.
 +static void render_glow_pass(wgpu::CommandEncoder& cmd, const RenderPass& passInfo, bool emit) {
@@ -5455,16 +5613,33 @@ index a64dd2d..7ec4e48 100644
 +    default:
 +      break;
 +    }
-+  }
+   }
 +  pass.End();
 +  g_currentPipeline = UINTPTR_MAX;
 +#endif
-+}
-+
+ }
+ 
  void after_submit() noexcept {
-   depth_peek::after_submit();
-   efb_readback::after_submit();
-@@ -1892,8 +2526,14 @@ Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
+@@ -1723,7 +2452,8 @@ float calculate_fps() noexcept {
+   return static_cast<float>(g_presentTimes.size() - 1) / elapsed;
+ }
+ 
+-static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, const RenderPass& passInfo) {
++static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, const RenderPass& passInfo,
++                        const room_light::Pass* room) {
+   ZoneScoped;
+   g_currentPipeline = UINTPTR_MAX;
+ #ifdef AURORA_GFX_DEBUG_GROUPS
+@@ -1785,7 +2515,7 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
+ #endif
+ #ifdef AURORA_ENABLE_GXCORE
+       case ShaderType::GXCore:
+-        gxcore::render(draw.gxcore, pass);
++        gxcore::render(draw.gxcore, pass, room);
+         break;
+ #endif
+       }
+@@ -1892,8 +2622,14 @@ Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
  
  Range push_uniform(const uint8_t* data, size_t length) {
    ZoneScoped;
@@ -5481,7 +5656,7 @@ index a64dd2d..7ec4e48 100644
  }
  
  Range push_storage(const uint8_t* data, size_t length) {
-@@ -1935,7 +2575,19 @@ BindGroupRef bind_group_ref(const WGPUBindGroupDescriptor& descriptor) {
+@@ -1935,7 +2671,19 @@ BindGroupRef bind_group_ref(const WGPUBindGroupDescriptor& descriptor) {
  wgpu::BindGroup find_bind_group(BindGroupRef id) {
    std::lock_guard lock{g_bindGroupCacheMutex};
    const auto it = g_cachedBindGroups.find(id);
@@ -6619,12 +6794,14 @@ index 0000000..753aa07
 +
 +} // namespace aurora::gfx::glow
 diff --git a/graphics/aurora/lib/gfx/gxcore_draw.cpp b/graphics/aurora/lib/gfx/gxcore_draw.cpp
-index 71136b9..a5b9acb 100644
+index 71136b9..820166d 100644
 --- a/graphics/aurora/lib/gfx/gxcore_draw.cpp
 +++ b/graphics/aurora/lib/gfx/gxcore_draw.cpp
-@@ -1,4 +1,11 @@
+@@ -1,4 +1,13 @@
 +#include <chrono>
 +#include <condition_variable>
++#include <unordered_map>
++#include "room_light.hpp"
  #include "gxcore_draw.hpp"
 +#include "glow.hpp"
 +
@@ -6634,7 +6811,7 @@ index 71136b9..a5b9acb 100644
  #include "xfb_present.hpp"
  #include "efb_readback.hpp"
  #include "plane_capture.hpp"
-@@ -17,9 +24,16 @@
+@@ -17,9 +26,16 @@
  #include "../dolphin/vi/vi_internal.hpp"
  
  #include <absl/container/flat_hash_map.h>
@@ -6651,7 +6828,7 @@ index 71136b9..a5b9acb 100644
  #include <vector>
  
  namespace aurora::gfx::gxcore {
-@@ -40,6 +54,37 @@ namespace {
+@@ -40,6 +56,37 @@ namespace {
  // LOD bias has no WebGPU sampler field — residual stays shader-side if needed.
  // maxAnisotropy>1 is clamped to device capability (textureAnisotropy); WebGPU
  // linear min/mag/mip when aniso is already applied in decode_sampler.
@@ -6689,7 +6866,7 @@ index 71136b9..a5b9acb 100644
  wgpu::SamplerDescriptor sampler_from_plan(const gxc::PlanSampler& s) {
    auto address = [](std::uint8_t a) -> wgpu::AddressMode {
      switch (a) {
-@@ -158,6 +203,64 @@ wgpu::BlendFactor to_blend_factor_dst(gxc::DstBlendFactor factor, bool dual_src)
+@@ -158,10 +205,70 @@ wgpu::BlendFactor to_blend_factor_dst(gxc::DstBlendFactor factor, bool dual_src)
    }
  }
  
@@ -6697,8 +6874,7 @@ index 71136b9..a5b9acb 100644
 +// VertexSharedConstants (binding 1), both at dynamic offsets in the frame's
 +// uniform buffer.
 +wgpu::BindGroupLayout vertex_uniform_layout() {
-+  static wgpu::BindGroupLayout layout;
-+  if (!layout) {
++  static const wgpu::BindGroupLayout layout = [] {  // pipeline workers and the render worker
 +    const std::array entries{
 +        wgpu::BindGroupLayoutEntry{
 +            .binding = 0,
@@ -6720,8 +6896,8 @@ index 71136b9..a5b9acb 100644
 +        .entryCount = entries.size(),
 +        .entries = entries.data(),
 +    };
-+    layout = g_device.CreateBindGroupLayout(&descriptor);
-+  }
++    return g_device.CreateBindGroupLayout(&descriptor);
++  }();
 +  return layout;
 +}
 +
@@ -6754,7 +6930,14 @@ index 71136b9..a5b9acb 100644
  // Texture bind group layout for a used-texmap set (63/Mfin multi-texmap): texmap
  // t occupies binding 2t (texture) + 2t+1 (sampler), matching the WGSL. Cached per
  // mask; used_mask=1 (texmap 0 only) reproduces the pre-Mfin single-texmap layout.
-@@ -228,11 +331,80 @@ struct TextureKey {
+ wgpu::BindGroupLayout texture_bind_group_layout(uint32_t used_mask = 1u) {
++  // The pipeline worker and the recording thread both ask.
++  static std::mutex s_mutex;
++  const std::lock_guard lock{s_mutex};
+   static absl::flat_hash_map<uint32_t, wgpu::BindGroupLayout> cache;
+   auto it = cache.find(used_mask);
+   if (it != cache.end())
+@@ -228,11 +335,80 @@ struct TextureKey {
  };
  
  absl::flat_hash_map<TextureKey, TextureHandle> g_textureCache;
@@ -6835,7 +7018,7 @@ index 71136b9..a5b9acb 100644
  TextureCacheStats g_textureCacheStats;
  
  // EFB copy-to-texture destinations (63/S16): dest guest address -> resolved EFB
-@@ -242,6 +414,26 @@ TextureCacheStats g_textureCacheStats;
+@@ -242,6 +418,26 @@ TextureCacheStats g_textureCacheStats;
  // (a re-copy to the same address updates in place, matching the live path).
  // E7: format-0xF display copies also land here (Virtual XFB GPU texture).
  absl::flat_hash_map<uint32_t, TextureHandle> g_efbCopyTextures;
@@ -6862,7 +7045,7 @@ index 71136b9..a5b9acb 100644
  
  // E7 present-from-RAM: YUYV decoded from guest MEM1 when no GPU copy exists
  // (software/external XFB writers). Keyed by physical address; re-upload when
-@@ -261,6 +453,19 @@ static uint32_t g_last_xfb_dest_stride = 0;
+@@ -261,6 +457,19 @@ static uint32_t g_last_xfb_dest_stride = 0;
  // E7: last display-copy XFB height after BP 0x4E y_scale (0 = use VI height).
  static uint32_t g_last_xfb_height = 0;
  
@@ -6882,7 +7065,7 @@ index 71136b9..a5b9acb 100644
  static unsigned long long g_xfb_display_copy_count = 0;
  static unsigned long long g_xfb_ram_present_count = 0;
  
-@@ -277,17 +482,118 @@ unsigned long long xfb_display_copy_count() noexcept {
+@@ -277,17 +486,118 @@ unsigned long long xfb_display_copy_count() noexcept {
    return g_xfb_display_copy_count;
  }
  
@@ -7003,7 +7186,7 @@ index 71136b9..a5b9acb 100644
      return &it->second;
  
    const auto dims = aurora::vi::configured_xfb_size();
-@@ -345,6 +651,11 @@ const TextureHandle* lookup_xfb_texture(std::uint32_t physical_address) noexcept
+@@ -345,9 +655,17 @@ const TextureHandle* lookup_xfb_texture(std::uint32_t physical_address) noexcept
    return &slot.handle;
  }
  
@@ -7014,8 +7197,15 @@ index 71136b9..a5b9acb 100644
 +
  wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    const gxc::PipelineKey& key = config.key;
-   const std::string wgsl = gxc::generate_wgsl(key.shader);
-@@ -364,11 +675,19 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+-  const std::string wgsl = gxc::generate_wgsl(key.shader);
++  std::string wgsl = gxc::generate_wgsl(key.shader);
++  const bool glow = config.glow == 1;
++  if ((config.glow == 2 && room_light::relight(wgsl)) || (config.glow == 3 && room_light::relight_body(wgsl)))
++    room_light::leave_ours(wgsl);
+   wgpu::ShaderSourceWGSL sourceDescriptor{};
+   sourceDescriptor.code = wgsl.c_str();
+   const wgpu::ShaderModuleDescriptor moduleDescriptor{
+@@ -364,14 +682,24 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    const bool textured = key.shader.textured != 0;
    // Multi-texmap: the texture group's layout matches the set of texmaps the WGSL
    // declares (derived identically from the shader key), so pipeline and bind
@@ -7038,7 +7228,12 @@ index 71136b9..a5b9acb 100644
        tev ? g_uniformBindGroupLayout : texture_bind_group_layout(tex_mask),
        texture_bind_group_layout(tex_mask),
    };
-@@ -427,7 +746,13 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
++  if (config.glow >= 2)
++    bindGroupLayouts[0] = room_light::read_layout();
+   const size_t layoutCount = tev ? (textured ? 4 : 3) : (textured ? 3 : 2);
+   const wgpu::PipelineLayoutDescriptor layoutDescriptor{
+       .label = "GXCore Pipeline Layout",
+@@ -427,7 +755,13 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    // vertex FORMAT carries that attribute. A lit/emboss draw whose format omits
    // it reads the cached fallback from the uniform instead (I_CACHED_NORMAL), so
    // the shader does not declare the input and the layout must not provide it.
@@ -7053,7 +7248,7 @@ index 71136b9..a5b9acb 100644
        key.shader.has_vertex_normal != 0) {
      attributes.push_back(wgpu::VertexAttribute{
          .format = wgpu::VertexFormat::Float32x3,
-@@ -442,14 +767,14 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+@@ -442,14 +776,14 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
          .shaderLocation = 13,
      });
    }
@@ -7070,21 +7265,21 @@ index 71136b9..a5b9acb 100644
      attributes.push_back(wgpu::VertexAttribute{
          .format = wgpu::VertexFormat::Float32x3,
          .offset = gxc::kVertexTangentOffset,
-@@ -466,7 +791,7 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+@@ -466,7 +800,7 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    const bool depthCompare = key.depth_test != 0;
    const wgpu::DepthStencilState depthStencil{
        .format = g_graphicsConfig.depthFormat,
 -      .depthWriteEnabled = depthCompare && key.depth_update != 0,
-+      .depthWriteEnabled = depthCompare && key.depth_update != 0 && config.glow == 0,
++      .depthWriteEnabled = depthCompare && key.depth_update != 0 && !glow,
        .depthCompare =
            depthCompare ? to_compare(static_cast<gxc::CompareMode>(
                               key.depth_func))
-@@ -513,8 +838,15 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+@@ -513,8 +847,15 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    // is clear (const-α write with src1-driven color blend).
    const bool blending =
        key.blend_enable != 0 || key.blend_subtract != 0 || dual_src;
 +  // Glow: the same light added into the float glow buffer, colour only.
-+  if (config.glow != 0) {
++  if (glow) {
 +    blendState.alpha = {.operation = wgpu::BlendOperation::Add,
 +                        .srcFactor = wgpu::BlendFactor::Zero,
 +                        .dstFactor = wgpu::BlendFactor::One};
@@ -7092,11 +7287,11 @@ index 71136b9..a5b9acb 100644
 +  }
    const wgpu::ColorTargetState colorTarget{
 -      .format = g_graphicsConfig.surfaceConfiguration.format,
-+      .format = config.glow != 0 ? wgpu::TextureFormat::RGBA16Float : g_graphicsConfig.surfaceConfiguration.format,
++      .format = glow ? wgpu::TextureFormat::RGBA16Float : g_graphicsConfig.surfaceConfiguration.format,
        .blend = blending ? &blendState : nullptr,
        .writeMask = writeMask,
    };
-@@ -536,6 +868,10 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+@@ -536,6 +877,10 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    default:
      break; // None here; All was skipped at plan time
    }
@@ -7107,7 +7302,7 @@ index 71136b9..a5b9acb 100644
  
    const wgpu::RenderPipelineDescriptor descriptor{
        .label = "GXCore Pipeline",
-@@ -564,12 +900,34 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+@@ -564,12 +909,47 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
    return g_device.CreateRenderPipeline(&descriptor);
  }
  
@@ -7115,7 +7310,20 @@ index 71136b9..a5b9acb 100644
 -  if (!bind_pipeline(data.pipeline, pass)) {
 +static void render_with(PipelineRef pipeline, const DrawData& data, const wgpu::RenderPassEncoder& pass);
 +
-+void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) { render_with(data.pipeline, data, pass); }
++void render(const DrawData& data, const wgpu::RenderPassEncoder& pass, const room_light::Pass* room) {
++  // Painted while its other pipeline is still compiling.
++  for (const PipelineRef relit : {data.relitPipeline, data.relitSpare})
++    if (room != nullptr && relit != 0 && bind_pipeline(relit, pass)) {
++      room_light::bind(pass, *room, data.surface);
++      render_with(relit, data, pass);
++      pass.SetBindGroup(0, g_staticBindGroup);
++      return;
++    }
++  render_with(data.pipeline, data, pass);
++}
++
++wgpu::BindGroupLayout draw_uniform_layout() { return vertex_uniform_layout(); }
++const wgpu::BindGroup& draw_uniform_group() { return vertex_uniform_group(); }
 +
 +// A glow draw whose pipeline is still compiling just adds no glow this frame.
 +void render_glow(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
@@ -7146,7 +7354,7 @@ index 71136b9..a5b9acb 100644
    if (data.tev) {
      // group 2 = PS uniform (same dynamic-uniform bind group, its own offset);
      // group 3 = texture.
-@@ -591,18 +949,53 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+@@ -591,18 +971,53 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
  
  void reset_texture_cache() {
    g_textureCache.clear();
@@ -7190,7 +7398,7 @@ index 71136b9..a5b9acb 100644
 +constexpr uint32_t kMinSceneDraws = 16;
 +static bool g_glowSceneKept = false;
 +static gfx::ssao::Scene g_scene;       // the last 3D draw's projection
-+static bool scene_effects_on() { return glow::active() || gfx::ssao::strength() > 0.f; }
++static bool scene_effects_on() { return glow::active() || gfx::ssao::strength() > 0.f || gfx::room_light::airy(); }
 +static uint32_t g_glowSwitches = 0;     // 3D to flat, this frame
 +static uint32_t g_glowLastSwitches = 0; // and the frame before
 +static bool g_glowLastEndedIn3d = false; // the frame before drew 3D after its last switch
@@ -7200,7 +7408,7 @@ index 71136b9..a5b9acb 100644
  // Resolve the current EFB region into a texture the guest-identity path can bind
  // later, keyed by the copy's destination address (63/S16). Mirrors aurora
  // lib/dolphin/gx/GXFrameBuffer.cpp copy_tex on the same substrate: map the EFB
-@@ -612,6 +1005,8 @@ const TextureCacheStats& texture_cache_stats() { return g_textureCacheStats; }
+@@ -612,6 +1027,8 @@ const TextureCacheStats& texture_cache_stats() { return g_textureCacheStats; }
  // color/Z afterwards. The bound draw's geometry is already in the pass (the
  // sink flushed the pending draw before firing this).
  void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
@@ -7209,7 +7417,7 @@ index 71136b9..a5b9acb 100644
    // Mirror the copy-clear color/Z (BP 0x4F-0x51 at this copy) into the gx
    // state GXSetCopyClear would have written: begin_frame's pass-0 EFB clear
    // reads g_gxState.clearColor/clearDepth, and in gxcore mode the live gx
-@@ -635,11 +1030,25 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
+@@ -635,11 +1052,25 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
    const auto fmt = is_xfb ? GX_TF_RGBA8 : static_cast<GXTexFmt>(cmd.format);
    // Dual dims: EFB source rect stays cmd.height; XFB dest height from
    // byte_size/stride (or cmd.xfb_height if gxcore latched it).
@@ -7236,7 +7444,7 @@ index 71136b9..a5b9acb 100644
    });
    // U8: half_scale halves destination dims (TextureEncoder box 2:1).
    const uint32_t scaleShift = cmd.half_scale ? 1u : 0u;
-@@ -660,8 +1069,9 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
+@@ -660,8 +1091,9 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
        dstHeight = xfb_h;
    }
  
@@ -7248,7 +7456,7 @@ index 71136b9..a5b9acb 100644
        it->second->size.width != dstWidth || it->second->size.height != dstHeight) {
      TextureHandle handle;
      if (!is_xfb && gfx::tex_copy_conv::needs_conversion(fmt)) {
-@@ -670,7 +1080,7 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
+@@ -670,7 +1102,7 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
        handle = gfx::new_render_texture(dstWidth, dstHeight, GX_TF_RGBA8,
                                         is_xfb ? "GXCore XFB" : "GXCore Copy");
      }
@@ -7257,7 +7465,7 @@ index 71136b9..a5b9acb 100644
    }
    if (!it->second) {
      return;
-@@ -709,11 +1119,52 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
+@@ -709,11 +1141,52 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
    // XFB YUYV into guest RAM from this readback on every display copy, so it
    // must stay armed in product runs too (cost: one EFB readback per display
    // copy, ~1-2/frame).
@@ -7311,7 +7519,7 @@ index 71136b9..a5b9acb 100644
    gfx::resolve_pass(it->second, srcRect, do_clear && cmd.color_update,
                      do_clear && cmd.alpha_update,
                      do_clear && cmd.depth_update,
-@@ -723,73 +1174,770 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
+@@ -723,73 +1196,857 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
                                  static_cast<float>(cmd.clear_a) / 255.f},
                      clearDepthValue, fmt, &filter);
  
@@ -7832,7 +8040,7 @@ index 71136b9..a5b9acb 100644
            }
          }
 +        std::fprintf(stderr, "[hudw] frame %u live %u of %u alpha %.3f\n", f, live, plan.vertex_count, alpha);
-+      }
+       }
 +      static const char* dumpAt = std::getenv("DOL_HUD_DUMP");  // testing: a frame's big flat draws' vertices
 +      if (dumpAt != nullptr && f == static_cast<uint32_t>(std::atoi(dumpAt)) && plan.vertex_count >= 100) {
 +        for (uint32_t v = 0; v < plan.vertex_count; ++v) {
@@ -7842,9 +8050,9 @@ index 71136b9..a5b9acb 100644
 +          std::fprintf(stderr, "[hudv] %3u x %.3f y %.1f rgba %.3f %.3f %.3f %.3f\n", v, (P[0][0] * vx + P[0][3]) * xs,
 +                       vy, p[4], p[5], p[6], p[7]);
 +        }
-       }
-     }
-   }
++      }
++    }
++  }
 +  return shift;
 +}
 +
@@ -7865,8 +8073,8 @@ index 71136b9..a5b9acb 100644
 +      return true;
 +  }
 +  return false;
- }
- 
++}
++
 +void log_uv2(const gxc::DrawPlan& plan, uint32_t texmap) {
 +  static const bool on = std::getenv("DOL_GXCORE_UV2_LOG") != nullptr;
 +  if (!on || !samples_uv2(plan.pipeline.shader, texmap))
@@ -7883,6 +8091,87 @@ index 71136b9..a5b9acb 100644
 +}
 +}  // namespace
 +
++// The light map: the first stage reads texture 0 and adds it, whole or half,
++// to the vertex light (cc_d: rasterised colour) or to nothing.
++static bool paints_light(const gxc::ShaderKey& key) {
++  if (key.tev_valid == 0 || key.textured == 0)
++    return false;
++  for (uint32_t n = 0; n < key.num_tev_stages; ++n) {
++    const auto& s = key.tev_stages[n];
++    if (s.tevorders_enable == 0 || (s.tevorders_texmap & 7u) != 0u)
++      continue;
++    return s.cc_a == 15 && (s.cc_b == 12 || s.cc_b == 13) && s.cc_c == 8 && (s.cc_d == 10 || s.cc_d == 15) &&
++           s.cc_bias == 0 && s.cc_op == 0 && s.cc_scale == 0 && s.cc_dest == 0 && s.ind_active == 0 &&
++           s.snap_efb_pixel == 0;
++  }
++  return false;
++}
++
++// What a draw is to the room's lamps (DrawData::room), 0 while none are lit.
++constexpr uint8_t kRoomHidden = 0xFF;
++static uint8_t room_bits(const gxc::DrawPlan& plan, bool scene3d) {
++  auto& frame = room_light::g_frame;
++  if (frame.number != current_frame()) {
++    frame = {};
++    frame.number = current_frame();
++  }
++  if (!scene3d || gfx::is_offscreen())
++    return 0;
++  const auto& k = plan.pipeline;
++  uint32_t row = 0;
++  std::memcpy(&row, &plan.vertices[gxc::kVertexPosMtxOffset / 4], sizeof row);
++  const bool fixed = k.shader.has_pos_mtx_idx == 0;
++  // The game draws its rooms with the camera's own matrix, in slot 27.
++  const bool roomDraw = fixed && row == 27u;
++  if (!frame.tried && roomDraw) {
++    frame.tried = true;
++    // Not under a movie or a scene shown as video: the EFB effects are off there.
++    frame.on = !glow::movie_playing() && room_light::latch(frame);
++  }
++  if (!frame.on)
++    return 0;
++  const bool flat = fixed && row == 3u;  // a body pressed onto the floor: the game's own shadow
++  if (flat && frame.mode >= room_light::Dynamic && frame.shown)
++    return kRoomHidden;
++  const bool adds = k.blend_enable != 0 && static_cast<gxc::DstBlendFactor>(k.dst_factor) == gxc::DstBlendFactor::One;
++  uint8_t bits = roomDraw ? DrawData::kRoom : 0;
++  if (!fixed)
++    bits |= DrawData::kSkinned;
++  if (!flat && !adds && k.depth_test != 0 && k.depth_update != 0 && k.color_update != 0 && k.blend_subtract == 0 &&
++      k.logic_op_enable == 0)
++    bits |= DrawData::kCasts;
++  if (roomDraw && k.color_update != 0 && paints_light(k.shader))
++    bits |= DrawData::kRelit;
++  if (!roomDraw && (bits & DrawData::kCasts) != 0 && k.shader.lit_valid != 0 && frame.mode >= room_light::Dynamic &&
++      frame.shown)
++    bits |= DrawData::kRelit;
++  return bits;
++}
++
++// Where a body that casts a shadow is (room_light::note_body).
++static void note_body(const gxc::DrawPlan& plan, uint8_t bits, const Range& verts) {
++  if ((bits & (DrawData::kCasts | DrawData::kRoom)) != DrawData::kCasts || plan.shared_constants == nullptr)
++    return;
++  float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
++  const float* v = plan.vertices.data();
++  for (uint32_t n = 0; n < plan.vertex_count; ++n, v += gxc::kVertexStrideBytes / 4) {
++    const float(*m)[4] = plan.constants.posnormalmatrix;
++    if ((bits & DrawData::kSkinned) != 0) {
++      uint32_t row = 0;
++      std::memcpy(&row, &v[gxc::kVertexPosMtxOffset / 4], sizeof row);
++      if (row > 60u)
++        return;
++      m = &plan.shared_constants->transformmatrices[row];
++    }
++    for (int i = 0; i < 3; ++i) {
++      const float x = m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] + m[i][3];
++      lo[i] = std::min(lo[i], x);
++      hi[i] = std::max(hi[i], x);
+     }
+   }
++  room_light::note_body(verts.offset, verts.size, lo, hi);
+ }
+ 
  bool submit_draw_plan(const gxc::DrawPlan& plan) {
    if (!plan.ok || plan.vertex_count == 0 || plan.indices.empty()) {
      return false;
@@ -7961,6 +8250,11 @@ index 71136b9..a5b9acb 100644
 +    }
 +  }
  
++  // GXRuntime recomp patch: the lamps of a relit room (room_light.hpp).
++  const uint8_t roomBits = room_bits(plan, scene3d);
++  if (roomBits == kRoomHidden)
++    return true;
++
 +  // GXRuntime recomp patch: the merge fast path. A draw whose fingerprints
 +  // (pipeline, constants, pixel and shared constants), textures, samplers,
 +  // viewport and scissor match the draw just submitted joins it straight
@@ -8041,12 +8335,13 @@ index 71136b9..a5b9acb 100644
 +  };
 +  if (plan_matches_last()) {
 +    DrawData* last = get_last_draw_command<DrawData>();
-+    if (last != nullptr && last->vertRange.offset == s_last.vertOffset &&
++    if (last != nullptr && last->room == roomBits && last->vertRange.offset == s_last.vertOffset &&
 +        last->vertRange.size % gxc::kVertexStrideBytes == 0u) {
 +      const uint32_t base = last->vertRange.size / gxc::kVertexStrideBytes;
 +      if (base + plan.vertex_count <= 0xFFFFu) {
 +        const auto moreVerts = push_verts(reinterpret_cast<const uint8_t*>(plan.vertices.data()),
 +                                          plan.vertices.size() * sizeof(float), 4);
++        note_body(plan, roomBits, moreVerts);
 +        if (moreVerts.offset == last->vertRange.offset + last->vertRange.size) {
 +          static std::vector<uint16_t> s_fastIdx;
 +          if (s_fastIdx.size() < plan.indices.size())
@@ -8136,7 +8431,7 @@ index 71136b9..a5b9acb 100644
      const float sx = plan.viewport[0];
      const float sy = plan.viewport[1];
      const float sz = plan.viewport[2];
-@@ -799,13 +1947,15 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -799,13 +2056,15 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
      const float width = sx * 2.0f;
      const float height = -sy * 2.0f;
      gx::set_logical_viewport({
@@ -8154,7 +8449,7 @@ index 71136b9..a5b9acb 100644
    }
  
    // U4: apply DrawPlan scissor as a logical render-pass scissor. Multi-rect
-@@ -827,7 +1977,7 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -827,7 +2086,7 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
        [&](uint32_t address, uint32_t tsize, uint32_t format, uint32_t width,
            uint32_t height, const void* data, uint32_t available, bool has_tlut,
            uint32_t tlut_address, uint32_t tlut_format, uint32_t tlut_entries,
@@ -8163,7 +8458,7 @@ index 71136b9..a5b9acb 100644
      auto efbIt = g_efbCopyTextures.find(address);
      if (efbIt != g_efbCopyTextures.end() && efbIt->second) {
        ++g_textureCacheStats.hits;
-@@ -839,23 +1989,275 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -839,23 +2098,275 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
      const uint32_t size = std::min(tsize, available);
      // Hash the actual source texels (+ TLUT for CI) so a content change under an
      // unchanged guest identity is a distinct cache entry — see TextureKey.
@@ -8446,7 +8741,7 @@ index 71136b9..a5b9acb 100644
      // gxcore owns the decode for every format: produce tightly-packed RGBA8 and
      // upload it as a pre-decoded PC texture (no substrate re-conversion).
      std::vector<uint8_t> decoded;
-@@ -868,8 +2270,50 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -868,8 +2379,50 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
      } else {
        decoded = gxc::decode_texture(format, width, height, bytes, size);
      }
@@ -8498,7 +8793,7 @@ index 71136b9..a5b9acb 100644
        handle = new_static_texture_2d(
            width, height, 1, GX_TF_RGBA8_PC,
            ArrayRef<uint8_t>{decoded.data(), decoded.size()}, false,
-@@ -892,7 +2336,98 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -892,7 +2445,98 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
    };
  
    BindGroupRef textureBindGroup = 0;
@@ -8597,7 +8892,7 @@ index 71136b9..a5b9acb 100644
      if (plan.texmap_mask == 0u) {
        // Single-texmap fast path: primary texture + plan.sampler at binding 0/1.
        if (plan.has_texture) {
-@@ -903,7 +2438,7 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -903,7 +2547,7 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
              plan.tlut_data, plan.tlut_available);
          if (bound) {
            const auto sampler =
@@ -8606,7 +8901,7 @@ index 71136b9..a5b9acb 100644
            const std::array entries{
                WGPUBindGroupEntry{.binding = 0,
                                   .textureView =
-@@ -919,6 +2454,7 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -919,6 +2563,7 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
            textureBindGroup = bind_group_ref(descriptor);
          }
        }
@@ -8614,7 +8909,7 @@ index 71136b9..a5b9acb 100644
      } else {
        // Multi-texmap: bind each used texmap at 2t (texture) / 2t+1 (sampler),
        // matching the WGSL declarations. Per-texmap PlanSampler from
-@@ -932,12 +2468,15 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -932,12 +2577,15 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
          if ((plan.texmap_mask & (1u << t)) == 0u)
            continue;
          const gxc::PlanTexture& pt = plan.textures[t];
@@ -8631,7 +8926,7 @@ index 71136b9..a5b9acb 100644
          if (!bound) {
            complete = false;
            break;
-@@ -945,14 +2484,16 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -945,14 +2593,16 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
          held.push_back(bound);
          const gxc::PlanSampler& ps =
              pt.sampler.valid ? pt.sampler : plan.samplers[t];
@@ -8650,7 +8945,7 @@ index 71136b9..a5b9acb 100644
        const WGPUBindGroupDescriptor descriptor{
            .label = {"GXCore Texture Bind Group", WGPU_STRLEN},
            .layout = texture_bind_group_layout(plan.texmap_mask).Get(),
-@@ -960,6 +2501,307 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -960,40 +2610,400 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
            .entries = entries.data(),
        };
        textureBindGroup = bind_group_ref(descriptor);
@@ -8756,6 +9051,12 @@ index 71136b9..a5b9acb 100644
 +  if (interp::recording())
 +    interp::note_draw(plan, uniformRange.offset, sharedUniformRange.offset);
 +
++  // The camera, from a draw that has nothing else in its matrix.
++  if ((roomBits & DrawData::kRoom) != 0 && room_light::g_frame.camera == UINT32_MAX) {
++    room_light::g_frame.camera = uniformRange.offset;
++    std::memcpy(room_light::g_frame.view, plan.constants.posnormalmatrix, sizeof room_light::g_frame.view);
++  }
++
 +  // pipeline_ref hashes the whole config even for a repeat; compare bytes.
 +  const PipelineConfig pipelineConfig{
 +      .version = GXCorePipelineConfigVersion,
@@ -8797,6 +9098,57 @@ index 71136b9..a5b9acb 100644
 +    }
 +  }
 +  const PipelineRef pipeline = s_lastPipeline;
++  PipelineRef relitPipeline = 0, relitSpare = 0;
++  if ((roomBits & DrawData::kRelit) != 0) {
++    struct Relit {
++      PipelineRef painted = 0, relit = 0, spare = 0;
++    };
++    static Relit s_relit[2];  // a room's, a body's
++    // The game's own lights (a spell's, a shot's) are in the shader by number:
++    // with one more or less a surface needs another. Until it is compiled the
++    // last one stays; the painted light would flash up in between.
++    struct Family {
++      PipelineRef last = 0, ready = 0;
++    };
++    static std::unordered_map<uint64_t, Family> s_families;
++    const bool body = (roomBits & DrawData::kRoom) == 0;
++    Relit& r = s_relit[body];
++    if (r.painted != pipeline) {
++      PipelineConfig relitConfig = pipelineConfig;
++      relitConfig.glow = body ? 3 : 2;
++      r = {pipeline, pipeline_ref(relitConfig)};
++      // Lit or not, though, is no mere number: unlit is full white.
++      for (auto& channel : relitConfig.key.shader.litchan)
++        channel.light_mask = 0;
++      Family& f = s_families[gxc::hash_bytes(&relitConfig, sizeof relitConfig, 0)];
++      wgpu::RenderPipeline there;
++      if (f.last != r.relit && f.last != 0 && get_pipeline(f.last, there))
++        f.ready = f.last;
++      f.last = r.relit;
++      r.spare = f.ready != r.relit ? f.ready : 0;
++    }
++    relitPipeline = r.relit;
++    relitSpare = r.spare;
++  }
++  // What the surface under the room's light is like (room_light::set_surfaces).
++  uint32_t surface = 0;
++  if (room_light::has_surfaces() && relitPipeline != 0 && (roomBits & DrawData::kRoom) != 0 && (plan.texmap_mask & 1u) != 0u &&
++      ((plan.texmap_mask & 8u) != 0u || std::popcount(plan.texmap_mask) == 2)) {
++    const uint32_t t = (plan.texmap_mask & 8u) != 0u ? 3u : std::countr_zero(plan.texmap_mask & ~1u);
++    const auto& picture = plan.textures[t];
++    const uint32_t base = picture.valid ? gxc::texture_base_level_size(picture.format, picture.width, picture.height) : 0u;
++    const uint32_t size = std::min(picture.size, picture.available);
++    const auto known = g_frameTextureHashes.find(TextureHashKey{picture.address, size, picture.format, 0u, 0u});
++    if (picture.data != nullptr && base != 0u && base <= size && known != g_frameTextureHashes.end()) {
++      static std::unordered_map<uint64_t, uint32_t> s_surfaces;  // by the renderer's own hash
++      auto found = s_surfaces.find(known->second);
++      if (found == s_surfaces.end())
++        found = s_surfaces.emplace(known->second, room_light::surface_of(picture.format, picture.width, picture.height, XXH64(picture.data, base, 0))).first;
++      const gxc::PlanSampler& how = picture.sampler.valid ? picture.sampler : plan.samplers[t];
++      if (found->second != 0u)
++        surface = found->second << 4 | (how.wrap_s & 3u) | (how.wrap_t & 3u) << 2;
++    }
++  }
 +  PipelineRef glowPipeline = s_lastGlowPipeline;
 +  // A texture that glows with HDR (add_emit_texture): with the glow setting
 +  // on the scene's glow takes it as it is; off, it glows on its own as that
@@ -8896,7 +9248,7 @@ index 71136b9..a5b9acb 100644
 +      }
 +      s_prev = plan.constants;
 +    }
-+    if (last != nullptr && last->pipeline == pipeline && last->tev == tev &&
++    if (last != nullptr && last->pipeline == pipeline && last->tev == tev && last->room == roomBits &&
 +        last->textureBindGroup == textureBindGroup &&
 +        last->uniformRange.offset == uniformRange.offset &&
 +        last->sharedUniformRange.offset == sharedUniformRange.offset &&
@@ -8905,6 +9257,7 @@ index 71136b9..a5b9acb 100644
 +        base + plan.vertex_count <= 0xFFFFu) {
 +      const auto moreVerts = push_verts(reinterpret_cast<const uint8_t*>(plan.vertices.data()),
 +                                        plan.vertices.size() * sizeof(float), 4);
++      note_body(plan, roomBits, moreVerts);
 +      if (moreVerts.offset == last->vertRange.offset + last->vertRange.size) {
 +        static std::vector<uint16_t> s_rebased;
 +        s_rebased.resize(plan.indices.size());
@@ -8936,6 +9289,10 @@ index 71136b9..a5b9acb 100644
 +            .tev = tev,
 +            .glowPipeline = glowPipeline,
 +            .glowEmit = glowEmit,
++            .room = roomBits,
++            .relitPipeline = relitPipeline,
++            .relitSpare = relitSpare,
++            .surface = surface,
 +        });
 +        return true;
 +      }
@@ -8953,12 +9310,19 @@ index 71136b9..a5b9acb 100644
 +          .tev = tev,
 +          .glowPipeline = glowPipeline,
 +            .glowEmit = glowEmit,
++            .room = roomBits,
++            .relitPipeline = relitPipeline,
++            .relitSpare = relitSpare,
++            .surface = surface,
 +      });
 +      return true;
      }
    }
  
-@@ -969,31 +2811,19 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+   const auto vertRange = push_verts(
+       reinterpret_cast<const uint8_t*>(plan.vertices.data()),
+       plan.vertices.size() * sizeof(float), 4);
++  note_body(plan, roomBits, vertRange);
    const auto idxRange = push_indices(
        reinterpret_cast<const uint8_t*>(plan.indices.data()),
        plan.indices.size() * sizeof(uint16_t), 4);
@@ -8991,10 +9355,14 @@ index 71136b9..a5b9acb 100644
          .tev = tev,
 +        .glowPipeline = glowPipeline,
 +            .glowEmit = glowEmit,
++            .room = roomBits,
++            .relitPipeline = relitPipeline,
++            .relitSpare = relitSpare,
++            .surface = surface,
      });
    };
  
-@@ -1006,6 +2836,8 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -1006,6 +3016,8 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
      }
    } else {
      issue_draw();
@@ -9004,7 +9372,7 @@ index 71136b9..a5b9acb 100644
    return true;
  }
 diff --git a/graphics/aurora/lib/gfx/gxcore_draw.hpp b/graphics/aurora/lib/gfx/gxcore_draw.hpp
-index 0a23a3f..1b24ff5 100644
+index 0a23a3f..0d57d8e 100644
 --- a/graphics/aurora/lib/gfx/gxcore_draw.hpp
 +++ b/graphics/aurora/lib/gfx/gxcore_draw.hpp
 @@ -1,5 +1,8 @@
@@ -9016,7 +9384,17 @@ index 0a23a3f..1b24ff5 100644
  // gxcore substrate integration (63/S12): the 4th per-type draw module beside
  // clear/gx/rmlui. Pipelines and WGSL come from the headless
  // gxruntime::gxcore lib; this file owns only the wgpu plumbing (pipeline
-@@ -17,11 +20,18 @@ struct DrawData {
+@@ -11,17 +14,35 @@
+ 
+ #include <webgpu/webgpu_cpp.h>
+ 
++namespace aurora::gfx::room_light {
++struct Pass;
++}
++
+ namespace aurora::gfx::gxcore {
+ 
+ struct DrawData {
    PipelineRef pipeline;
    Range vertRange;
    Range idxRange;
@@ -9033,10 +9411,17 @@ index 0a23a3f..1b24ff5 100644
 +  // ... into the emit buffer instead (glow::begin_emit_pass): a texture that
 +  // glows with HDR while the glow setting is off (add_emit_texture).
 +  bool glowEmit = false;
++  // GXRuntime recomp patch: the room's lamps (room_light.hpp). What the draw
++  // is to them, and the pipeline with the painted light replaced (or 0).
++  enum : uint8_t { kCasts = 1, kRoom = 2, kSkinned = 4, kRelit = 8 };
++  uint8_t room = 0;
++  PipelineRef relitPipeline = 0;
++  PipelineRef relitSpare = 0;  // the same for other lights of the game's, while that one compiles
++  uint32_t surface = 0;  // ... and its surface detail (room_light::bind)
  };
  
  // Bump when generate_wgsl output or the DrawData/vertex layout changes: the
-@@ -39,17 +49,28 @@ struct DrawData {
+@@ -39,17 +60,32 @@ struct DrawData {
  // length, still 3×8).
  // v8: U8 dual-source blend factors (Src1Alpha) when use_dst_alpha + device
  // DualSourceBlending; single-source fallback residual counter otherwise.
@@ -9052,21 +9437,26 @@ index 0a23a3f..1b24ff5 100644
    uint32_t version = GXCorePipelineConfigVersion;
    gxruntime::gxcore::PipelineKey key;
    uint32_t msaaSamples = 1;
-+  uint32_t glow = 0; // 1: drawn into the glow buffer (glow.hpp), not the EFB
++  uint32_t glow = 0; // 1: drawn into the glow buffer (glow.hpp), not the EFB; 2: room_light.hpp
  };
  static_assert(std::has_unique_object_representations_v<PipelineConfig>);
  
  wgpu::RenderPipeline create_pipeline(const PipelineConfig& config);
+-void render(const DrawData& data, const wgpu::RenderPassEncoder& pass);
 +// False for a cached config gxcore can no longer produce (a 6-bit colour or
 +// dither key while Force 24-bit Color is on): not built, dropped from the cache.
 +bool pipeline_config_current(const PipelineConfig& config);
- void render(const DrawData& data, const wgpu::RenderPassEncoder& pass);
++// room: the pass's lamps when they are lit (room_light.hpp), else null.
++void render(const DrawData& data, const wgpu::RenderPassEncoder& pass, const room_light::Pass* room = nullptr);
++// Group 1 of every draw, for drawing one again with another pipeline.
++wgpu::BindGroupLayout draw_uniform_layout();
++const wgpu::BindGroup& draw_uniform_group();
 +// The draw again into the glow buffer (only when data.glowPipeline is set).
 +void render_glow(const DrawData& data, const wgpu::RenderPassEncoder& pass);
  
  // Perform one EFB copy-to-texture (63/S16): resolve the current EFB region into
  // a texture keyed by the copy destination address, so a later draw binding that
-@@ -83,6 +104,76 @@ struct TextureCacheStats {
+@@ -83,6 +119,76 @@ struct TextureCacheStats {
  };
  const TextureCacheStats& texture_cache_stats();
  
@@ -9807,7 +10197,7 @@ index 0000000..4006204
 +Uniforms photo_build(size_t uniformSize, PhotoProjection fn, const void* user, bool hideHud, PhotoFlare flare);
 +} // namespace aurora::gfx::interp
 diff --git a/graphics/aurora/lib/gfx/pipeline_cache.cpp b/graphics/aurora/lib/gfx/pipeline_cache.cpp
-index 822a560..16ff80d 100644
+index 822a560..506e948 100644
 --- a/graphics/aurora/lib/gfx/pipeline_cache.cpp
 +++ b/graphics/aurora/lib/gfx/pipeline_cache.cpp
 @@ -1,3 +1,4 @@
@@ -9950,7 +10340,7 @@ index 822a560..16ff80d 100644
  #endif
    return acceptedRows;
  }
-@@ -1146,9 +1200,62 @@ PipelineRef find_pipeline(ShaderType type, const rmlui::PipelineConfig& config,
+@@ -1146,9 +1200,66 @@ PipelineRef find_pipeline(ShaderType type, const rmlui::PipelineConfig& config,
  #endif
  
  #ifdef AURORA_ENABLE_GXCORE
@@ -10008,13 +10398,17 @@ index 822a560..16ff80d 100644
  template <>
  PipelineRef find_pipeline(ShaderType type, const gxcore::PipelineConfig& config, NewPipelineCallback&& cb) {
 -  return find_pipeline_impl(type, config, std::move(cb));
++  // A relit room (room_light.hpp) draws painted until its pipeline is there:
++  // behind every other pipeline, no wait, and not kept for the next start.
++  if (config.glow >= 2)
++    return find_pipeline_impl(type, config, std::move(cb), PipelinePriority::Background);
 +  const PipelineRef hash = find_pipeline_impl(type, config, std::move(cb));
 +  wait_for_draw_pipeline(hash);
 +  return hash;
  }
  #endif
  
-@@ -1165,7 +1272,9 @@ void initialize_pipeline_cache() {
+@@ -1165,7 +1276,9 @@ void initialize_pipeline_cache() {
      g_pipelineThread = std::thread(pipeline_worker);
    }
  
@@ -10024,7 +10418,7 @@ index 822a560..16ff80d 100644
    if (!g_pipelineCacheBroken && loadedCount > 0) {
      g_gpuCachePrunePending = true;
    }
-@@ -1221,3 +1330,13 @@ bool get_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
+@@ -1221,3 +1334,13 @@ bool get_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
  }
  
  } // namespace aurora::gfx
@@ -10131,6 +10525,1628 @@ index a0f32a7..8ee9ad3 100644
 +// GXRuntime recomp patch (photo mode): rows of 8-bit RGB as a PNG file.
 +bool save_png_rgb(const std::filesystem::path& path, const uint8_t* rgb, uint32_t width, uint32_t height) noexcept;
  }
+diff --git a/graphics/aurora/lib/gfx/room_light.cpp b/graphics/aurora/lib/gfx/room_light.cpp
+new file mode 100644
+index 0000000..2eef3fa
+--- /dev/null
++++ b/graphics/aurora/lib/gfx/room_light.cpp
+@@ -0,0 +1,1496 @@
++#include "room_light.hpp"
++
++#include "common.hpp"
++#include "gxcore_draw.hpp"
++#include "ssao.hpp"
++
++#include "../webgpu/gpu_prof.hpp"
++
++#include <span>
++#include <unordered_map>
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <bit>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <utility>
++
++namespace aurora::gfx::room_light {
++namespace {
++using webgpu::g_device;
++namespace gxc = gxruntime::gxcore;
++
++constexpr int kMaxSpells = 1;       // up to 3: each keeps 6 maps free in every room
++constexpr int kMaxLamps = 48, kMaxLights = 51, kMaxGlass = 48, kMaxSoft = 720;
++constexpr uint32_t kMaxTiles = 256, kAtlas = 6144;
++constexpr int kLife = 30;         // frames the lights outlive their last set_lights
++constexpr uint32_t kBatch = 24;   // still maps a frame while a room's are new
++constexpr uint32_t kRounds = 3;   // times all of them are drawn at that pace
++constexpr float kFade = 1.f / 12.f;  // a frame, from the painted light to the lamps
++constexpr float kMargin = 0.02f;  // of a map, past its edge, for the filter
++constexpr auto kDepth = wgpu::TextureFormat::Depth32Float;
++
++struct Light {
++  float pos[3], reach;
++  float color[3], glow;
++  float lo[3], nearest;
++  float hi[3], falloff;
++  uint32_t first, faces, beam, flags;
++  float flame[4];  // where it burns: its glow in the air
++};
++struct Block {
++  float head[4];     // map size, columns, how far faded in, lights
++  float softLo[4];   // w: what a full byte is
++  float softStep[4];  // 1 / step; w: glass boxes
++  uint32_t mode[4];  // yzw: the soft light's grid
++  Light lights[kMaxLights];
++  float tiles[kMaxTiles][4][4];  // world to the map: each row a column in WGSL
++  uint32_t lightOf[kMaxTiles / 4][4];
++  float glass[kMaxGlass * 2][4];
++  uint32_t soft[kMaxSoft];
++  float surface[4];  // surface detail: how deep, how shiny, how dark the hollows; 0: off
++};
++static_assert(sizeof(Light) == 96 && sizeof(Block) == 64 + 51 * 96 + 256 * 64 + 1024 + 1536 + 2880 + 16);
++
++constexpr const char* kStructs = R"(
++struct RlLight { pos: vec4f, color: vec4f, lo: vec4f, hi: vec4f, info: vec4u, flame: vec4f };
++struct RlRoom { head: vec4f, soft_lo: vec4f, soft_step: vec4f, mode: vec4u, lights: array<RlLight, 51>, tiles: array<mat4x4f, 256>,
++  light_of: array<vec4u, 64>, glass: array<vec4f, 96>, soft: array<vec4u, 180>, surface: vec4f };
++@group(0) @binding(0) var<uniform> rl_room: RlRoom;
++)";
++
++// The shadow maps: MATRIX is where the draw's position matrix is.
++constexpr const char* kCast = R"(
++struct Constants { pos: array<vec4f, 3> };
++struct Shared { rows: array<vec4f, 64> };
++@group(0) @binding(1) var<uniform> cam: Constants;
++@group(1) @binding(0) var<uniform> own: Constants;
++@group(1) @binding(1) var<uniform> shared_: Shared;
++struct Out { @builtin(position) at: vec4f, @location(0) world: vec3f, @location(1) @interpolate(flat) light: u32 };
++@vertex fn vs(@location(0) raw: vec3f, @location(1) row: u32, @builtin(instance_index) tile: u32) -> Out {
++  let p = vec4f(raw, 1.0);
++  let v = vec3f(dot(MATRIX0, p), dot(MATRIX1, p), dot(MATRIX2, p));
++  // Back out of the camera's space (its matrix may be blended between two frames).
++  let a = cam.pos[0].xyz; let b = cam.pos[1].xyz; let c = cam.pos[2].xyz;
++  let d = v - vec3f(cam.pos[0].w, cam.pos[1].w, cam.pos[2].w);
++  let bc = cross(b, c);
++  let w = (bc * d.x + cross(c, a) * d.y + cross(a, b) * d.z) / dot(a, bc);
++  return Out(vec4f(w, 1.0) * rl_room.tiles[tile], w, rl_room.light_of[tile / 4u][tile % 4u]);
++}
++@fragment fn fs(in: Out) {
++  // Not the lamp's own shade, nor the glass of the window the light falls through.
++  let l = rl_room.lights[in.light];
++  if (all(in.world > l.lo.xyz) && all(in.world < l.hi.xyz)) { discard; }
++  for (var i = 0u; i < u32(rl_room.soft_step.w); i++) {
++    if (all(in.world > rl_room.glass[i * 2u].xyz) && all(in.world < rl_room.glass[i * 2u + 1u].xyz) &&
++        (rl_room.glass[i * 2u].w == 0.0 || (l.info.w & 128u) != 0u)) { discard; }
++  }
++}
++)";
++
++// What a body's vertex shader needs: its view space back in the room's.
++constexpr const char* kBody = R"(
++struct RlCamera { pos: array<vec4f, 3> };
++@group(0) @binding(4) var<uniform> rl_cam: RlCamera;
++fn rl_turn(d: vec3f) -> vec3f {
++  let a = rl_cam.pos[0].xyz; let b = rl_cam.pos[1].xyz; let c = rl_cam.pos[2].xyz;
++  let bc = cross(b, c);
++  return (bc * d.x + cross(c, a) * d.y + cross(a, b) * d.z) / dot(a, bc);
++}
++)";
++
++constexpr const char* kRead = R"(
++@group(0) @binding(1) var rl_still: texture_depth_2d;
++@group(0) @binding(2) var rl_moving: texture_depth_2d;
++@group(0) @binding(3) var rl_cmp: sampler_comparison;
++fn rl_uvz(m: u32, w: vec3f) -> vec3f {
++  let c = vec4f(w, 1.0) * rl_room.tiles[m];
++  let cols = u32(rl_room.head.y);
++  let t = vec2f(f32(m % cols), f32(m / cols));
++  return vec3f((t + 0.5 + vec2f(0.5, -0.5) * c.xy / c.w) * rl_room.head.x, c.z / c.w);
++}
++// How much of the light in map m reaches the surface at w0: past the room, past the bodies.
++fn rl_seen(m: u32, w0: vec3f, n: vec3f, spin: f32) -> vec2f {
++  let rows = rl_room.tiles[m];
++  let texel = 2.0 * dot(vec4f(w0, 1.0), rows[3]) / (length(rows[0].xyz) * rl_room.head.x);
++  let w = w0 + n * texel * 1.5;
++  // The surface's own slope in the map, so that a wide filter does not shadow it.
++  let t = normalize(select(cross(n, vec3f(0.0, 0.0, 1.0)), cross(n, vec3f(1.0, 0.0, 0.0)), abs(n.z) > 0.9));
++  let b = cross(n, t);
++  let h = texel * 4.0;
++  let q = rl_uvz(m, w);
++  let p1 = rl_uvz(m, w + t * h) - q;
++  let p2 = rl_uvz(m, w + b * h) - q;
++  let det = p1.x * p2.y - p1.y * p2.x;
++  var g = vec2f(0.0);
++  if (abs(det) > 0.05) { g = vec2f(p1.z * p2.y - p2.z * p1.y, p1.x * p2.z - p2.x * p1.z) / det; }
++  let cols = u32(rl_room.head.y);
++  let lo = vec2f(f32(m % cols), f32(m / cols)) * rl_room.head.x + 1.0;
++  let hi = lo + rl_room.head.x - 2.0;
++  let size = vec2f(textureDimensions(rl_still));
++  var sum = vec2f(0.0);
++  for (var i = 11; i >= 0; i--) {
++    // The outer four agree: no shadow's edge here.
++    if (i == 7 && all((sum == vec2f(0.0)) | (sum == vec2f(4.0)))) { return sum / 4.0; }
++    let r = 2.5 * sqrt((f32(i) + 0.5) / 12.0);
++    let a = f32(i) * 2.39996 + spin;
++    let p = clamp(q.xy + r * vec2f(cos(a), sin(a)), lo, hi);
++    let z = max(q.z + dot(g, p - q.xy), 0.0);  // an empty map is 0
++    sum += vec2f(textureSampleCompareLevel(rl_still, rl_cmp, p / size, z), textureSampleCompareLevel(rl_moving, rl_cmp, p / size, z));
++  }
++  return sum / 12.0;
++}
++// The same past the room alone, for a body: it would shade itself.
++fn rl_past_room(m: u32, w: vec3f, spin: f32) -> f32 {
++  let q = rl_uvz(m, w);
++  let cols = u32(rl_room.head.y);
++  let lo = vec2f(f32(m % cols), f32(m / cols)) * rl_room.head.x + 1.0;
++  let hi = lo + rl_room.head.x - 2.0;
++  let size = vec2f(textureDimensions(rl_still));
++  var sum = 0.0;
++  for (var i = 0; i < 8; i++) {
++    let r = 4.0 * sqrt((f32(i) + 0.5) / 8.0);
++    let a = f32(i) * 2.39996 + spin;
++    sum += textureSampleCompareLevel(rl_still, rl_cmp, clamp(q.xy + r * vec2f(cos(a), sin(a)), lo, hi) / size, max(q.z, 0.0));
++  }
++  return sum / 8.0;
++}
++fn rl_soft(w: vec3f) -> vec3f {
++  let dim = rl_room.mode.yzw;
++  let q = clamp((w - rl_room.soft_lo.xyz) * rl_room.soft_step.xyz, vec3f(0.0), vec3f(dim - 1u) - 0.0001);
++  let at = vec3u(q);
++  let f = fract(q);
++  var sum = vec3f(0.0);
++  for (var i = 0u; i < 8u; i++) {
++    let o = vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u);
++    let c = at + o;
++    let k = c.x + dim.x * (c.y + dim.y * c.z);
++    let part = mix(1.0 - f, f, vec3f(o));
++    sum += unpack4x8unorm(rl_room.soft[k / 4u][k % 4u]).rgb * (part.x * part.y * part.z);
++  }
++  return sum * rl_room.soft_lo.w;
++}
++// How bright the place is with its painted light already: the grid's free byte.
++fn rl_even(w: vec3f) -> f32 {
++  let dim = rl_room.mode.yzw;
++  let q = clamp((w - rl_room.soft_lo.xyz) * rl_room.soft_step.xyz, vec3f(0.0), vec3f(dim - 1u) - 0.0001);
++  let at = vec3u(q);
++  let f = fract(q);
++  var sum = 0.0;
++  for (var i = 0u; i < 8u; i++) {
++    let o = vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u);
++    let c = at + o;
++    let k = c.x + dim.x * (c.y + dim.y * c.z);
++    let part = mix(1.0 - f, f, vec3f(o));
++    sum += unpack4x8unorm(rl_room.soft[k / 4u][k % 4u]).a * (part.x * part.y * part.z);
++  }
++  return sum;
++}
++// How far past its full strength light goes: the shader's end adds it, the
++// game's own 8-bit steps in between would wrap round.
++var<private> rl_over: f32 = 1.0;
++// The end of a surface's colour: what goes past white bends towards it instead of being cut off.
++fn rl_end(c: vec3f) -> vec3f {
++  let x = c * rl_over * (1.0 - rl_glow);
++  if (rl_over <= 1.0) { return x + rl_shine * (1.0 - min(x, vec3f(1.0))); }
++  let steep = (rl_over - 0.5) / 0.5;
++  let t3 = max(x - 0.5, vec3f(0.0)) / (rl_over - 0.5);
++  let each = select(x, 0.5 + 0.5 * steep * t3 / (1.0 + (steep - 1.0) * t3), x > vec3f(0.5));
++  let top = max(x.r, max(x.g, x.b));
++  let t = max(top - 0.5, 0.0) / (rl_over - 0.5);
++  let whole = x * (select(top, 0.5 + 0.5 * steep * t / (1.0 + (steep - 1.0) * t), top > 0.5) / max(top, 1e-4));
++  let y = mix(whole, each, 0.5);
++  return y + rl_shine * (1.0 - min(y, vec3f(1.0)));
++}
++// The surface where the light falls (rl_look sets it): its own direction, how
++// smooth it is, how much of it is metal, how open its hollows are, its colour.
++var<private> rl_bump: vec3f = vec3f(0.0);
++var<private> rl_eye: vec3f = vec3f(0.0);
++var<private> rl_like: vec4f = vec4f(0.0, 0.0, 1.0, 0.0);
++var<private> rl_base: vec3f = vec3f(1.0);
++var<private> rl_shine: vec3f = vec3f(0.0);
++var<private> rl_glow: f32 = 0.0;  // of the picture itself
++// What a lamp in direction l gives back towards the eye.
++fn rl_gleam(l: vec3f) -> f32 {
++  let h = normalize(l + rl_eye);
++  let nh = max(dot(rl_bump, h), 0.0);
++  let lh = max(dot(l, h), 0.0);
++  let r = mix(0.75, 0.2, rl_like.x);
++  let a = r * r;
++  let d = nh * nh * (a * a - 1.0) + 1.00001;
++  return min(a * a / (d * d * max(0.1, lh * lh) * (4.0 * a + 2.0)), 24.0) * max(dot(rl_bump, l), 0.0);
++}
++// Which way the surface faces: round things are made of flat pieces, the points'
++// own directions make them round again. A box has such directions too, but far
++// from its sides' (corner: one of the piece's points). The piece's own is for its shadows.
++var<private> rl_flat: vec3f = vec3f(0.0);
++fn rl_round(face: vec3f, point: vec3f, corner: vec3f) -> vec3f {
++  rl_flat = face;
++  if (!(dot(face, face) > 1e-12) || !(dot(point, point) > 0.05) || !(dot(corner, corner) > 0.05)) { return face; }
++  let f = normalize(face);
++  let p = normalize(point);
++  return mix(f, p, smoothstep(0.8, 0.88, dot(f, normalize(corner))) * smoothstep(0.3, 0.6, dot(f, p)));
++}
++fn rl_light(painted0: vec3f, w: vec3f, away: vec3f, px: vec2f) -> vec3f {
++  if (rl_room.head.z <= 0.0) { return painted0; }
++  // Another room, seen through a door: these are not its lamps. A spell's light gets there.
++  let size = vec3f(rl_room.mode.yzw - 1u) / rl_room.soft_step.xyz;
++  let outside = any(w < rl_room.soft_lo.xyz - 40.0) || any(w > rl_room.soft_lo.xyz + size + 40.0);
++  if (!(dot(away, away) > 1e-12)) { return painted0; }
++  let n = normalize(away);
++  let flat_n = normalize(select(away, rl_flat, dot(rl_flat, rl_flat) > 1e-12));
++  let noise = fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
++  let grey3 = vec3f(0.299, 0.587, 0.114);
++  let deep = rl_room.mode.x == 3u;
++  let look = rl_like.w > 0.0;
++  var shine = vec3f(0.0);
++  let glow = rl_glow;
++  rl_glow = 0.0;
++  var sum = rl_soft(w);
++  var still = sum;              // Dynamic: the lamps with nobody in the room
++  var whole = dot(sum, grey3);  // Moving: the light with nobody in it
++  var now = whole;              // ... and as it is
++  var extra = vec3f(0.0);       // Dramatic: flames the paint knows nothing of
++  var candles = 0.0;            // how much of the light comes from candles
++  var flicker = 0.0;            // ... each with how high it burns
++  var wick = 0.0;               // what is right by a candle
++  var by = 0.0;                 // ... and what is near one: white there was the lamp's glow
++  var stick = 0.0;              // ... the candle itself, and what holds it
++  var before = 0.0;             // a plate with any candle before it
++  var wax = 0.0;                // ... and how its flame shines through it
++  var pool = 0.0;               // the floor where the shade of the lamp before it threw small round pools
++  var fixture = 0.0;            // the lamp itself: its shade glows, no light falls on it
++  var flash = false;            // lightning or a bomb, just now
++  if (look) {
++    // The light from all round: more from above, less in the hollows.
++    sum *= clamp(1.0 + 0.6 * (rl_bump.z - n.z) + 0.25 * dot(rl_bump - n, rl_eye), 0.3, 1.6) * rl_like.z;
++    // What it mirrors of the room at large: no more than the light where it is.
++    shine = rl_soft(w + reflect(-rl_eye, rl_bump) * 120.0) * (rl_like.x * 0.5);
++  }
++  for (var i = 0u; i < u32(rl_room.head.w); i++) {
++    let l = rl_room.lights[i];
++    if (outside && (l.info.w & 2048u) == 0u) { continue; }
++    if ((l.info.w & 128u) != 0u && l.color.r + l.color.g + l.color.b > 0.0) { flash = true; }
++    if (l.color.w > 0.0 && all(w > l.lo.xyz) && all(w < l.hi.xyz)) { sum += l.color.rgb * l.color.w; still += l.color.rgb * l.color.w; continue; }
++    if (deep && (l.info.w & 1024u) != 0u) {
++      let q = w - l.flame.xyz;
++      if (dot(q.xy, q.xy) < 42.0 && q.z < 4.0 && q.z > -62.0) { wax = max(wax, (0.42 + 0.5 * exp(min(q.z, 0.0) / 14.0)) * mix(0.85, 1.0, l.flame.w)); }
++    }
++    let to = l.pos.xyz - w;
++    let dist = length(to);
++    if (deep && (l.info.w & 262144u) != 0u) { pool = max(pool, smoothstep(0.6, 0.9, n.z) * smoothstep(200.0, 260.0, to.z) * (1.0 - smoothstep(230.0, 360.0, length(to.xy)))); }
++    let k = dist / l.pos.w;
++    if (k >= 1.0) { continue; }
++    let added = (l.info.w & 512u) != 0u;
++    if (l.info.z == 0u && (l.info.w & 1024u) != 0u) { before = max(before, 1.0 - smoothstep(100.0, 200.0, dist)); }
++    if (l.info.z == 0u && !added) {
++      let half = 0.5 * (l.hi.x - l.lo.x);
++      let near = 1.0 - smoothstep(half + 40.0, 2.0 * half + 75.0, dist);
++      fixture = max(fixture, near);
++      if ((l.info.w & 1024u) != 0u) { wick = max(wick, near); by = max(by, 1.0 - smoothstep(160.0, 360.0, dist)); stick = max(stick, 1.0 - smoothstep(25.0, 50.0, dist)); }
++    }
++    let facing = max(0.0, (dot(n, to / dist) + 0.1) / 1.1);
++    if (facing <= 0.0) { continue; }
++    var amount = facing;
++    var fall = 1.0;
++    if (l.info.z == 0u) { fall = (1.0 - k * k) * (1.0 - k * k) / (1.0 + l.hi.w * k * k); amount *= fall; }
++    if (amount * max(l.color.r, max(l.color.g, l.color.b)) < 0.002) { continue; }
++    var seen = vec2f(1.0);
++    if (dist > l.lo.w) {
++      var m = l.info.x;
++      if (l.info.z == 0u) {
++        let a = abs(to);
++        var face = select(4u, 5u, to.z > 0.0);
++        if (a.x >= a.y && a.x >= a.z) { face = select(0u, 1u, to.x > 0.0); }
++        else if (a.y >= a.z) { face = select(2u, 3u, to.y > 0.0); }
++        if ((l.info.y & (1u << face)) == 0u) { continue; }
++        m += countOneBits(l.info.y & ((1u << face) - 1u));
++      } else {
++        let c = vec4f(w, 1.0) * rl_room.tiles[m];
++        if (c.w <= 0.0) { continue; }
++        fall = 1.0 - smoothstep(0.88, 0.96, max(abs(c.x), abs(c.y)) / c.w);
++        amount *= fall;
++        if (amount <= 0.0) { continue; }
++      }
++      // Close to the lamp its shadows fade in: they would begin with a ring.
++      seen = mix(vec2f(1.0), rl_seen(m, w, flat_n, noise * 6.2831853), smoothstep(l.lo.w, l.lo.w * 2.0 + 10.0, dist));
++    }
++    let lamp = l.color.rgb * amount;
++    var turned = 1.0;  // more or less of it than on a flat surface
++    if (look) {
++      let dir = to / dist;
++      turned = max(0.0, (dot(rl_bump, dir) + 0.1) / 1.1) / max(facing, 0.12);
++      turned = min(turned, 1.8) * mix(1.0, rl_like.z, 0.5);
++      shine += l.color.rgb * (fall * seen.x * seen.y * min(facing * 4.0, 1.0) * rl_gleam(dir));
++    }
++    if (added) {
++      var more = lamp * (seen.x * seen.y * turned);
++      // A spell close to a wall: strong, but never the whole wall in plain colour.
++      if ((l.info.w & 2048u) != 0u) { more /= 1.0 + max(more.r, max(more.g, more.b)); }
++      extra += more;
++      continue;
++    }
++    let grey = dot(lamp, grey3) * seen.x;
++    if ((l.info.w & 1024u) != 0u) { candles += grey; flicker += grey * l.flame.w; }
++    whole += grey;
++    now += grey * seen.y;
++    sum += lamp * (seen.x * seen.y * turned);
++    still += lamp * seen.x;
++  }
++  if (outside) { return mix(painted0, min(painted0 + extra, vec3f(1.0)), rl_room.head.z); }
++  // Where a candle has taken a lamp's place, the paint is its colour too, and moves with it.
++  let share = clamp(candles / max(whole, 1e-4), 0.0, 1.0);
++  let painted = mix(painted0, min(dot(painted0, grey3) * vec3f(1.5, 0.86, 0.33) * flicker / max(candles, 1e-4), vec3f(1.0)), smoothstep(0.0, 0.7, share));
++  var lit = painted * (now / max(whole, 1e-4));
++  if (rl_room.mode.x >= 2u) {
++    // Painted white: the sky, a window, a flame.
++    let white = smoothstep(0.96, 0.995, max(painted0.r, max(painted0.g, painted0.b))) * (1.0 - by);
++    let own = max(fixture, white);
++    // Clearly brighter paint than the lamps explain: that light has no lamp and stays.
++    // Clearly darker: a lamp shines through a gap it should not. Both are limits,
++    // not switches: the light never steps where the two begin to differ.
++    // The pools are gone with the shade: there the candles light the floor as
++    // they do. A window's light on it is brighter than any pool, and stays.
++    pool *= 1.0 - smoothstep(0.5, 0.7, max(painted0.r, max(painted0.g, painted0.b)));
++    let room_for = painted + 0.05 + 0.25 * max(painted.r, max(painted.g, painted.b)) + pool;
++    let past = still / max(room_for, vec3f(0.01));
++    sum *= mix(1.0 / max(max(past.r, max(past.g, past.b)), 1.0), 1.0, wick);
++    // By a candle in a lamp's place it was that lamp's cone: little of it is left.
++    let kept = max(painted - min(still, vec3f(1.0)) - 0.04, vec3f(0.0)) * (1.0 - 0.85 * by) * (1.0 - pool);
++    sum += kept;
++    let alone = max(kept.r, max(kept.g, kept.b)) / max(max(sum.r, max(sum.g, sum.b)), 1e-3);
++    lit = mix(clamp(sum + (noise - 0.5) / 255.0, vec3f(0.0), vec3f(1.0)), clamp(max(painted * (1.0 - 0.85 * by), sum), vec3f(0.0), vec3f(1.0)), own);
++    if (deep) {
++      // Dramatic: strong lamps in deep shade; less of both where the place is bright already.
++      // Painted light that no lamp explains keeps its own strength, too.
++      let here = rl_even(w);
++      let even = max(here, smoothstep(0.25, 0.9, alone));
++      let level = max(lit.r, max(lit.g, lit.b));
++      var all = lit * mix(mix(mix(0.6, 0.75, even), mix(1.9, 1.1, even), smoothstep(0.05, 0.6, level)), 1.0, white);
++      // Nowhere much more than was painted there, least of all where that is bright.
++      // A flash is as bright as it was painted: more of it glares, three times in a second.
++      // The game is a dark one: elsewhere little more than that, too. A candle's red counts less than a lamp's white.
++      let most = select(vec2f(mix(0.03, 0.01, here), mix(1.07, 0.97, here)), vec2f(0.01, 1.0), flash);
++      let paint = min(max(painted.r, max(painted.g, painted.b)), 1.12 * max(painted0.r, max(painted0.g, painted0.b)));
++      // The plate behind a candle had the lamp's glow painted on it: the flame lights it now.
++      let plate = max(paint, 0.55 * stick * smoothstep(0.0, 0.1, glow));
++      rl_glow = glow * before * rl_room.head.z;
++      all /= max(max(all.r, max(all.g, all.b)) / (most.x + most.y * plate + pool), 1.0);
++      all += extra;
++      let top = max(all.r, max(all.g, all.b));
++      if (wax > 0.0) { rl_shine = vec3f(0.0); rl_glow = 0.0; rl_over = 1.0 + 0.4 * rl_room.head.z; return mix(painted0, vec3f(1.0, 0.82, 0.55) * wax, rl_room.head.z); }
++      lit = clamp(all / max(top, 1.0) + (noise - 0.5) / 255.0, vec3f(0.0), vec3f(1.0));
++      rl_over = 1.0 + 0.7 * (1.0 - exp(-max(top - 1.0, 0.0) / 0.7)) * rl_room.head.z;
++      if (look) {
++        // Metal gives the light back in its own colour, all else in the lamp's.
++        let edge = pow(1.0 - clamp(dot(rl_bump, rl_eye), 0.0, 1.0), 5.0);
++        let back = mix(vec3f(0.09 + 0.35 * edge * rl_like.x), rl_base * 1.1 + 0.08, rl_like.y);
++        // Painted dark: no lamp shines there, whatever the maps say.
++        shine *= smoothstep(0.04, 0.35, dot(painted0, grey3));
++        rl_shine = shine * back * (rl_room.surface.y * smoothstep(0.03, 0.2, rl_like.x) * (1.0 - own) * rl_room.head.z * mix(1.0, rl_like.z, 0.5));
++        // Nobody polishes a ceiling, though its boards may be another room's floor.
++        rl_shine *= mix(1.0, 0.06, smoothstep(0.5, 0.9, -n.z) * (1.0 - rl_like.y));
++        rl_shine *= select(0.7, 0.35, flash);
++        // Never more than half of white: a gleam, not a second lamp.
++        let gleam = max(rl_shine.r, max(rl_shine.g, rl_shine.b));
++        rl_shine *= 0.5 * (1.0 - exp(-gleam / 0.5)) / max(gleam, 1e-4);
++      }
++    }
++  }
++  else { lit = min(lit + extra, vec3f(1.0)); }  // Moving: a spell's light on the paint
++  return mix(painted0, lit, rl_room.head.z);
++}
++// A body keeps the light the game gives it, less what the room keeps from the
++// lamps where it stands; a beam falls on it as well.
++fn rl_body(given: vec3f, w: vec3f, n0: vec3f, px: vec2f) -> vec3f {
++  let size = vec3f(rl_room.mode.yzw - 1u) / rl_room.soft_step.xyz;
++  if (rl_room.head.z <= 0.0) { return given; }
++  let outside = any(w < rl_room.soft_lo.xyz - 40.0) || any(w > rl_room.soft_lo.xyz + size + 40.0);
++  let n = normalize(n0);
++  let noise = fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
++  let grey3 = vec3f(0.299, 0.587, 0.114);
++  var whole = dot(rl_soft(w), grey3) + 0.02;
++  var now = whole;
++  var beams = vec3f(0.0);
++  for (var i = 0u; i < u32(rl_room.head.w); i++) {
++    let l = rl_room.lights[i];
++    if (outside && (l.info.w & 2048u) == 0u) { continue; }
++    let to = l.pos.xyz - w;
++    let dist = length(to);
++    let k = dist / l.pos.w;
++    let right_by = dist <= l.lo.w;  // a spell's light may pass through a head: nothing shades that
++    if (k >= 1.0 || (right_by && (l.info.w & 2048u) == 0u)) { continue; }
++    let turned = dot(n, to / dist);
++    var m = l.info.x;
++    if (l.info.z == 0u) {
++      let amount = max(0.0, (turned + 0.5) / 1.5) * (1.0 - k * k) * (1.0 - k * k) / (1.0 + l.hi.w * k * k);
++      let grey = dot(l.color.rgb, grey3) * amount;
++      if (grey < 0.004) { continue; }
++      let a = abs(to);
++      var face = select(4u, 5u, to.z > 0.0);
++      if (a.x >= a.y && a.x >= a.z) { face = select(0u, 1u, to.x > 0.0); }
++      else if (a.y >= a.z) { face = select(2u, 3u, to.y > 0.0); }
++      if ((l.info.y & (1u << face)) == 0u) { continue; }
++      m += countOneBits(l.info.y & ((1u << face) - 1u));
++      if ((l.info.w & 512u) != 0u) { beams += l.color.rgb * amount * 0.7 * select(rl_past_room(m, w + n * 6.0, noise * 6.2831853), 1.0, right_by); continue; }
++      whole += grey;
++      now += grey * rl_past_room(m, w + n * 6.0, noise * 6.2831853);
++    } else {
++      let c = vec4f(w, 1.0) * rl_room.tiles[m];
++      if (c.w <= 0.0 || turned <= -0.1 || l.color.r + l.color.g + l.color.b <= 0.0) { continue; }
++      let amount = (turned + 0.1) / 1.1 * (1.0 - smoothstep(0.88, 0.96, max(abs(c.x), abs(c.y)) / c.w));
++      if (amount <= 0.0) { continue; }
++      beams += l.color.rgb * amount * rl_past_room(m, w + n * 6.0, noise * 6.2831853);
++    }
++  }
++  let deep = rl_room.mode.x == 3u;
++  let lit = min(given * max(now / whole, select(0.5, 0.45, deep)) + beams * select(0.7, 1.1, deep), vec3f(1.0));
++  return mix(given, lit, rl_room.head.z);
++}
++)";
++
++std::mutex g_mutex;
++struct {
++  Block block{};
++  uint32_t tiles = 0, spellTiles = 0;  // the lamps' maps; the spells' come after them
++  int mode = Off, life = 0;
++  uint32_t change = 0;  // counts what the still maps depend on
++  uint32_t tile = 0, cols = 0;
++} g_set;
++
++wgpu::BindGroupLayout cast_layout() {
++  static const wgpu::BindGroupLayout layout = [] {
++    const auto uniform = [](uint32_t binding, wgpu::ShaderStage stages, uint64_t size) {
++      return wgpu::BindGroupLayoutEntry{
++          .binding = binding,
++          .visibility = stages,
++          .buffer = {.type = wgpu::BufferBindingType::Uniform, .hasDynamicOffset = true, .minBindingSize = size},
++      };
++    };
++    const std::array entries{
++        uniform(0, wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment, sizeof(Block)),
++        uniform(1, wgpu::ShaderStage::Vertex, 48),
++    };
++    const wgpu::BindGroupLayoutDescriptor desc{.label = "Room shadows", .entryCount = entries.size(), .entries = entries.data()};
++    return g_device.CreateBindGroupLayout(&desc);
++  }();
++  return layout;
++}
++
++wgpu::RenderPipeline make_cast(bool skinned) {
++  std::string code = std::string{kStructs} + kCast;
++  for (int i = 0; i < 3; i++) {
++    const std::string name = "MATRIX" + std::to_string(i);
++    code.replace(code.find(name), name.size(),
++                 skinned ? "shared_.rows[row + " + std::to_string(i) + "u]" : "own.pos[" + std::to_string(i) + "]");
++  }
++  wgpu::ShaderSourceWGSL source{};
++  source.code = code.c_str();
++  const wgpu::ShaderModuleDescriptor moduleDesc{.nextInChain = &source, .label = "Room shadows"};
++  const auto module = g_device.CreateShaderModule(&moduleDesc);
++  const std::array layouts{cast_layout(), gxcore::draw_uniform_layout()};
++  const wgpu::PipelineLayoutDescriptor layoutDesc{.label = "Room shadows", .bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.data()};
++  const auto layout = g_device.CreatePipelineLayout(&layoutDesc);
++  const std::array attributes{
++      wgpu::VertexAttribute{.format = wgpu::VertexFormat::Float32x3, .offset = gxc::kVertexPosOffset, .shaderLocation = 0},
++      wgpu::VertexAttribute{.format = wgpu::VertexFormat::Uint32, .offset = gxc::kVertexPosMtxOffset, .shaderLocation = 1},
++  };
++  const wgpu::VertexBufferLayout vertices{
++      .arrayStride = gxc::kVertexStrideBytes,
++      .stepMode = wgpu::VertexStepMode::Vertex,
++      .attributeCount = attributes.size(),
++      .attributes = attributes.data(),
++  };
++  const wgpu::DepthStencilState depth{
++      .format = kDepth,
++      .depthWriteEnabled = true,
++      .depthCompare = wgpu::CompareFunction::GreaterEqual,
++      .depthBiasSlopeScale = -0.5f,
++  };
++  const wgpu::FragmentState fragment{.module = module, .entryPoint = "fs"};
++  const wgpu::RenderPipelineDescriptor desc{
++      .label = "Room shadows",
++      .layout = layout,
++      .vertex = {.module = module, .entryPoint = "vs", .bufferCount = 1, .buffers = &vertices},
++      .primitive = {.topology = wgpu::PrimitiveTopology::TriangleList},
++      .depthStencil = &depth,
++      .fragment = &fragment,
++  };
++  return g_device.CreateRenderPipeline(&desc);
++}
++
++// Empties one map of a pass that keeps the others.
++wgpu::RenderPipeline make_clear() {
++  wgpu::ShaderSourceWGSL source{};
++  source.code = R"(@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
++    return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(i & 2u) * 2.0, 0.0, 1.0); })";
++  const wgpu::ShaderModuleDescriptor moduleDesc{.nextInChain = &source, .label = "Room shadows clear"};
++  const auto module = g_device.CreateShaderModule(&moduleDesc);
++  const wgpu::PipelineLayoutDescriptor layoutDesc{.label = "Room shadows clear"};
++  const wgpu::DepthStencilState depth{.format = kDepth, .depthWriteEnabled = true, .depthCompare = wgpu::CompareFunction::Always};
++  const wgpu::RenderPipelineDescriptor desc{
++      .label = "Room shadows clear",
++      .layout = g_device.CreatePipelineLayout(&layoutDesc),
++      .vertex = {.module = module, .entryPoint = "vs"},
++      .primitive = {.topology = wgpu::PrimitiveTopology::TriangleList},
++      .depthStencil = &depth,
++  };
++  return g_device.CreateRenderPipeline(&desc);
++}
++
++// Render worker only.
++wgpu::RenderPipeline g_cast[2], g_clear;
++wgpu::TextureView g_still, g_moving;
++wgpu::Sampler g_compare;
++wgpu::BindGroup g_castGroup, g_readGroup;
++WGPUBuffer g_bound = nullptr;
++uint32_t g_rested = 0;
++
++// The surfaces' maps (set_surfaces): 'EDSF', version, count, then for each
++// format, width, height, levels, the texture's hash, the map's width and height,
++// where its texels are and how many bytes: per level three layers of BC5,
++//   0: direction x, y (along the picture's columns and rows)
++//   1: smoothness, metal
++//   2: openness, how much of the picture is a lamp's glow painted into it
++struct SurfaceEntry {
++  uint32_t format, width, height, levels;
++  uint64_t hash;
++  uint32_t mapWidth, mapHeight;
++  uint64_t at, size;
++};
++static_assert(sizeof(SurfaceEntry) == 48);
++std::span<const uint8_t> g_surfaces;  // set once, before the first room
++constexpr uint64_t surface_layer(uint32_t width, uint32_t height) { return uint64_t{(width + 3) / 4} * ((height + 3) / 4) * 16; }
++std::unordered_map<uint32_t, wgpu::TextureView> g_surfaceViews;
++std::unordered_map<uint32_t, wgpu::BindGroup> g_surfaceGroups;
++
++const SurfaceEntry* surface_entries(uint32_t& count) {
++  count = 0;
++  if (g_surfaces.size() < 16)
++    return nullptr;
++  std::memcpy(&count, g_surfaces.data() + 8, 4);
++  return reinterpret_cast<const SurfaceEntry*>(g_surfaces.data() + 16);
++}
++
++wgpu::TextureView surface_view(uint32_t index) {
++  auto& view = g_surfaceViews[index];
++  if (view)
++    return view;
++  static constexpr uint8_t kFlat[12] = {128, 128, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0};
++  uint32_t count = 0;
++  const SurfaceEntry* const all = surface_entries(count);
++  const bool can = g_device.HasFeature(wgpu::FeatureName::TextureCompressionBC);
++  const SurfaceEntry* const e = can && index != 0u && index <= count ? all + index - 1 : nullptr;
++  const uint32_t width = e != nullptr ? e->mapWidth : 1u, height = e != nullptr ? e->mapHeight : 1u, levels = e != nullptr ? e->levels : 1u;
++  const wgpu::TextureDescriptor desc{
++      .label = "Surface",
++      .usage = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::TextureBinding,
++      .size = {width, height, 3},
++      .format = e != nullptr ? wgpu::TextureFormat::BC5RGUnorm : wgpu::TextureFormat::RGBA8Unorm,
++      .mipLevelCount = levels,
++  };
++  const auto texture = g_device.CreateTexture(&desc);
++  const uint8_t* from = e != nullptr ? g_surfaces.data() + e->at : kFlat;
++  for (uint32_t m = 0; m < levels; m++) {
++    const uint32_t w = std::max(width >> m, 1u), h = std::max(height >> m, 1u);
++    const wgpu::TexelCopyTextureInfo to{.texture = texture, .mipLevel = m};
++    const uint32_t across = e != nullptr ? (w + 3) / 4 : w, rows = e != nullptr ? (h + 3) / 4 : h;  // blocks or texels
++    const uint32_t row = across * (e != nullptr ? 16 : 4);
++    const wgpu::TexelCopyBufferLayout layout{.bytesPerRow = row, .rowsPerImage = rows};
++    const wgpu::Extent3D size{e != nullptr ? across * 4 : w, e != nullptr ? rows * 4 : h, 3};
++    webgpu::g_queue.WriteTexture(&to, from, size_t{row} * rows * 3, &layout, &size);
++    from += size_t{row} * rows * 3;
++  }
++  const wgpu::TextureViewDescriptor viewDesc{.dimension = wgpu::TextureViewDimension::e2DArray};
++  return view = texture.CreateView(&viewDesc);
++}
++
++// surface: which map, times 16, and how the picture repeats (2 bits a side: clamp, repeat, mirror).
++wgpu::BindGroup read_group(uint32_t surface) {
++  static wgpu::Sampler s_samplers[16];
++  auto& sampler = s_samplers[surface & 15u];
++  if (!sampler) {
++    constexpr std::array kWrap{wgpu::AddressMode::ClampToEdge, wgpu::AddressMode::Repeat, wgpu::AddressMode::MirrorRepeat, wgpu::AddressMode::Repeat};
++    const wgpu::SamplerDescriptor desc{
++        .label = "Surface",
++        .addressModeU = kWrap[surface & 3u],
++        .addressModeV = kWrap[surface >> 2 & 3u],
++        .magFilter = wgpu::FilterMode::Linear,
++        .minFilter = wgpu::FilterMode::Linear,
++        .mipmapFilter = wgpu::MipmapFilterMode::Linear,
++        .maxAnisotropy = 8,
++    };
++    sampler = g_device.CreateSampler(&desc);
++  }
++  const std::array read{
++      wgpu::BindGroupEntry{.binding = 0, .buffer = g_uniformBuffer, .size = sizeof(Block)},
++      wgpu::BindGroupEntry{.binding = 1, .textureView = g_still},
++      wgpu::BindGroupEntry{.binding = 2, .textureView = g_moving},
++      wgpu::BindGroupEntry{.binding = 3, .sampler = g_compare},
++      wgpu::BindGroupEntry{.binding = 4, .buffer = g_uniformBuffer, .size = 48},
++      wgpu::BindGroupEntry{.binding = 5, .textureView = surface_view(surface >> 4)},
++      wgpu::BindGroupEntry{.binding = 6, .sampler = sampler},
++  };
++  const wgpu::BindGroupDescriptor desc{.label = "Room light", .layout = read_layout(), .entryCount = read.size(), .entries = read.data()};
++  return g_device.CreateBindGroup(&desc);
++}
++
++void prepare() {
++  if (!g_still) {
++    for (auto* view : {&g_still, &g_moving}) {
++      const wgpu::TextureDescriptor desc{
++          .label = "Room shadows",
++          .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding,
++          .size = {kAtlas, kAtlas, 1},
++          .format = kDepth,
++      };
++      *view = g_device.CreateTexture(&desc).CreateView();
++    }
++    const wgpu::SamplerDescriptor sampler{
++        .label = "Room shadows",
++        .magFilter = wgpu::FilterMode::Linear,
++        .minFilter = wgpu::FilterMode::Linear,
++        .compare = wgpu::CompareFunction::GreaterEqual,
++    };
++    g_compare = g_device.CreateSampler(&sampler);
++  }
++  if (g_bound == g_uniformBuffer.Get())
++    return;
++  g_bound = g_uniformBuffer.Get();
++  const std::array cast{
++      wgpu::BindGroupEntry{.binding = 0, .buffer = g_uniformBuffer, .size = sizeof(Block)},
++      wgpu::BindGroupEntry{.binding = 1, .buffer = g_uniformBuffer, .size = 48},
++  };
++  const wgpu::BindGroupDescriptor castDesc{.label = "Room shadows", .layout = cast_layout(), .entryCount = cast.size(), .entries = cast.data()};
++  g_castGroup = g_device.CreateBindGroup(&castDesc);
++  g_surfaceGroups.clear();
++  g_readGroup = read_group(0);
++}
++
++// A map looking along f from the light, half an opening of `tangent` wide.
++void matrix(float out[4][4], const float at[3], const float f[3], const float up[3], float tangent, float n0, float f0) {
++  float s[3] = {f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0]};
++  const float n = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
++  for (float& v : s)
++    v /= n;
++  const float u[3] = {s[1] * f[2] - s[2] * f[1], s[2] * f[0] - s[0] * f[2], s[0] * f[1] - s[1] * f[0]};
++  const float g = (1.f - kMargin) / tangent, a = -n0 / (f0 - n0), b = n0 * f0 / (f0 - n0);
++  const auto row = [&](float* r, const float* axis, float scale, float add) {
++    for (int i = 0; i < 3; i++)
++      r[i] = axis[i] * scale;
++    r[3] = add - scale * (axis[0] * at[0] + axis[1] * at[1] + axis[2] * at[2]);
++  };
++  row(out[0], s, g, 0.f);
++  row(out[1], u, g, 0.f);
++  row(out[2], f, a, b);  // reversed: 1 near, 0 far
++  row(out[3], f, 1.f, 0.f);
++}
++} // namespace
++
++Frame g_frame;
++static Block s_block;  // the recording thread's own
++static std::atomic<bool> g_lost{false};  // the maps were freed: they are to be made again
++
++struct Note {
++  uint32_t verts, size;
++  float lo[3], hi[3];
++};
++static std::vector<Note> s_notes;
++static uint32_t s_notesFrame = UINT32_MAX;
++
++void note_body(uint32_t verts, uint32_t size, const float lo[3], const float hi[3]) {
++  if (std::exchange(s_notesFrame, g_frame.number) != g_frame.number)
++    s_notes.clear();
++  Note& n = s_notes.emplace_back(Note{verts, size});
++  std::memcpy(n.lo, lo, sizeof n.lo);
++  std::memcpy(n.hi, hi, sizeof n.hi);
++}
++
++void find_maps(Caster& body) {
++  float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
++  uint32_t known = 0;
++  if (s_notesFrame == g_frame.number)
++    for (auto n = std::lower_bound(s_notes.begin(), s_notes.end(), body.verts,
++                                   [](const Note& a, uint32_t at) { return a.verts < at; });
++         n != s_notes.end() && n->verts < body.verts + body.vertsSize; ++n) {
++      known += n->size;
++      for (int i = 0; i < 3; i++) {
++        lo[i] = std::min(lo[i], n->lo[i]);
++        hi[i] = std::max(hi[i], n->hi[i]);
++      }
++    }
++  const auto& v = g_frame.view;
++  const float scale = std::sqrt(v[0][0] * v[0][0] + v[0][1] * v[0][1] + v[0][2] * v[0][2]);
++  if (known != body.vertsSize || !(scale > 1e-3f))
++    return;  // not known: in all of them
++  float r = 0.f, at[3], d[3];
++  for (int i = 0; i < 3; i++) {
++    d[i] = (lo[i] + hi[i]) * 0.5f - v[i][3];
++    r += (hi[i] - lo[i]) * (hi[i] - lo[i]);
++  }
++  // The camera only turns and scales. The rest is for the frames in between,
++  // where a body stands somewhere else than in this one.
++  for (int i = 0; i < 3; i++)
++    at[i] = (v[0][i] * d[0] + v[1][i] * d[1] + v[2][i] * d[2]) / (scale * scale);
++  r = std::sqrt(r) * 0.5f / scale * 1.05f + 60.f;
++  body.maps = {};
++  for (uint32_t t = 0; t < g_frame.tiles; t++) {
++    const auto& m = s_block.tiles[t];
++    const float w = m[3][0] * at[0] + m[3][1] * at[1] + m[3][2] * at[2] + m[3][3];
++    bool in = w > -r && w < s_block.lights[s_block.lightOf[t / 4][t % 4]].reach + r;
++    for (int side = 0; in && side < 2; side++) {
++      const float* a = m[side];
++      const float c = a[0] * at[0] + a[1] * at[1] + a[2] * at[2] + a[3];
++      const float len = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + 1.f);  // of the edge's plane
++      in = std::fabs(c) - w < r * len;
++    }
++    if (in)
++      body.maps[t / 64] |= 1ull << (t % 64);
++  }
++}
++
++wgpu::BindGroupLayout read_layout() {
++  static const wgpu::BindGroupLayout layout = [] {
++    const auto depth = [](uint32_t binding) {
++      return wgpu::BindGroupLayoutEntry{
++          .binding = binding,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .texture = {.sampleType = wgpu::TextureSampleType::Depth, .viewDimension = wgpu::TextureViewDimension::e2D},
++      };
++    };
++    const std::array entries{
++        wgpu::BindGroupLayoutEntry{
++            .binding = 0,
++            .visibility = wgpu::ShaderStage::Fragment,
++            .buffer = {.type = wgpu::BufferBindingType::Uniform, .hasDynamicOffset = true, .minBindingSize = sizeof(Block)},
++        },
++        depth(1),
++        depth(2),
++        wgpu::BindGroupLayoutEntry{
++            .binding = 3,
++            .visibility = wgpu::ShaderStage::Fragment,
++            .sampler = {.type = wgpu::SamplerBindingType::Comparison},
++        },
++        wgpu::BindGroupLayoutEntry{
++            .binding = 4,
++            .visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment,
++            .buffer = {.type = wgpu::BufferBindingType::Uniform, .hasDynamicOffset = true, .minBindingSize = 48},
++        },
++        wgpu::BindGroupLayoutEntry{
++            .binding = 5,
++            .visibility = wgpu::ShaderStage::Fragment,
++            .texture = {.sampleType = wgpu::TextureSampleType::Float, .viewDimension = wgpu::TextureViewDimension::e2DArray},
++        },
++        wgpu::BindGroupLayoutEntry{
++            .binding = 6,
++            .visibility = wgpu::ShaderStage::Fragment,
++            .sampler = {.type = wgpu::SamplerBindingType::Filtering},
++        },
++    };
++    const wgpu::BindGroupLayoutDescriptor desc{.label = "Room light", .entryCount = entries.size(), .entries = entries.data()};
++    return g_device.CreateBindGroupLayout(&desc);
++  }();
++  return layout;
++}
++
++void set_room(const Room* room, int mode) noexcept {
++  std::lock_guard lock{g_mutex};
++  if (room == nullptr || room->lampCount <= 0 || mode == Off || room->dim[0] * room->dim[1] * room->dim[2] > kMaxSoft) {
++    g_set.life = 0;
++    return;
++  }
++  const float* const lights = room->lamps;
++  const int n = room->lampCount;
++  // [0-2] place, [3] reach, [4-6] colour, [7] faces (+x -x +y -y +z -z; 0: one
++  // beam), [8-10] and [12-14] the box round the lamp that casts nothing, [11]
++  // how bright what is inside glows, [15] nearer than this nothing shadows,
++  // [16-18] where a beam points or a flame burns, [19] the tangent of half its opening; for a
++  // lamp how fast it falls off near by.
++  static Block b;  // under the lock
++  b = {};
++  uint32_t tiles = 0, lampTiles = 0;
++  int count = 0;
++  static constexpr float kFaces[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
++  static constexpr float kUp[3] = {0, 0, 1}, kSide[3] = {0, 1, 0};
++  // First the lamps, then the spells: what a spell does changes nothing of the lamps' maps.
++  for (int k = 0; k < n * 2; k++) {
++    const int i = k % n;
++    const bool spell = k >= n;
++    if (k == n)
++      lampTiles = tiles;
++    const float* in = lights + i * kFloats;
++    if (((static_cast<uint32_t>(in[7]) & kSpell) != 0u) != spell || count >= (spell ? kMaxLights : kMaxLamps))
++      continue;
++    const uint32_t faces = static_cast<uint32_t>(in[7]) & 63u;
++    const bool unlit = faces == 0u && (static_cast<uint32_t>(in[7]) & kCandle) != 0u;  // a flame alone
++    const uint32_t need = unlit ? 0u : faces == 0u ? 1u : static_cast<uint32_t>(std::popcount(faces));
++    if (spell && tiles + need > lampTiles + 6u * kMaxSpells)
++      break;
++    if (tiles + need > kMaxTiles - (spell ? 0u : 6u * kMaxSpells)) {
++      static bool s_told = false;
++      if (!std::exchange(s_told, true))
++        std::fprintf(stderr, "[room-light] more lamps than shadow maps: lamp %d and on are out\n", i);
++      k = std::max(k, n - 1);  // on to the spells
++      continue;
++    }
++    Light& l = b.lights[count];
++    std::memcpy(l.pos, in, 4 * sizeof(float));
++    std::memcpy(l.color, in + 4, 3 * sizeof(float));
++    std::memcpy(l.lo, in + 8, 3 * sizeof(float));
++    std::memcpy(l.hi, in + 12, 3 * sizeof(float));
++    l.glow = in[11];
++    l.nearest = std::max(1.f, in[15]);
++    l.first = tiles;
++    l.faces = faces;
++    l.beam = faces == 0u && !unlit ? 1u : 0u;
++    l.flags = static_cast<uint32_t>(in[7]) & (4032u | kPool);
++    std::memcpy(l.flame, in + 16, 3 * sizeof(float));
++    l.flame[3] = static_cast<float>(static_cast<uint32_t>(in[7]) >> 12 & 63u) / 32.f;
++    l.falloff = l.beam != 0u ? 0.f : in[19];
++    const auto add = [&](const float* f, const float* up, float tangent) {
++      matrix(b.tiles[tiles], l.pos, f, up, tangent, l.nearest, l.reach);
++      b.lightOf[tiles / 4][tiles % 4] = static_cast<uint32_t>(count);
++      ++tiles;
++    };
++    if (l.beam != 0u) {
++      float f[3] = {in[16] - in[0], in[17] - in[1], in[18] - in[2]};
++      const float len = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
++      for (float& v : f)
++        v /= len;
++      add(f, std::fabs(f[2]) < 0.99f ? kUp : kSide, in[19]);
++    } else {
++      for (int face = 0; face < 6; face++)
++        if ((faces >> face & 1u) != 0u)
++          add(kFaces[face], face < 4 ? kUp : kSide, 1.f);
++    }
++    ++count;
++  }
++  // Few lamps have finer maps.
++  g_set.cols = lampTiles <= 64u ? 8u : 12u;
++  while (g_set.cols * g_set.cols < lampTiles + 6u * kMaxSpells)  // always with room for the spells
++    g_set.cols++;
++  g_set.tile = kAtlas / g_set.cols;
++  b.head[0] = static_cast<float>(g_set.tile);
++  b.head[1] = static_cast<float>(g_set.cols);
++  b.head[3] = static_cast<float>(count);
++  b.mode[0] = static_cast<uint32_t>(mode);
++  for (int i = 0; i < 3; i++) {
++    b.softLo[i] = room->lo[i];
++    b.softStep[i] = 1.f / room->step[i];
++    b.mode[1 + i] = static_cast<uint32_t>(room->dim[i]);
++  }
++  b.softLo[3] = room->top;
++  const int glass = std::min(room->glassCount, kMaxGlass);
++  b.softStep[3] = static_cast<float>(glass);
++  for (int i = 0; i < glass * 2; i++)
++    std::memcpy(b.glass[i], room->glass + i * 3, 3 * sizeof(float));
++  // A box the wrong way round is glass for the flash alone.
++  for (int i = 0; i < glass; i++)
++    if (b.glass[i * 2][0] > b.glass[i * 2 + 1][0]) {
++      std::swap(b.glass[i * 2][0], b.glass[i * 2 + 1][0]);
++      b.glass[i * 2][3] = 1.f;
++    }
++  std::memcpy(b.surface, room->surface, sizeof b.surface);
++  std::memcpy(b.soft, room->soft, sizeof(uint32_t) * room->dim[0] * room->dim[1] * room->dim[2]);
++  // A flame's colour changes with every frame; its maps only with its place.
++  if (g_set.life <= 0 || lampTiles != g_set.tiles || std::memcmp(b.tiles, g_set.block.tiles, lampTiles * sizeof b.tiles[0]) != 0 ||
++      std::memcmp(b.soft, g_set.block.soft, sizeof b.soft) != 0 || std::memcmp(b.glass, g_set.block.glass, sizeof b.glass) != 0)
++    ++g_set.change;
++  g_set.block = b;
++  g_set.tiles = lampTiles;
++  g_set.spellTiles = tiles - lampTiles;
++  g_set.mode = mode;
++  g_set.life = kLife;
++}
++
++bool wanted() noexcept {
++  std::lock_guard lock{g_mutex};
++  return g_set.life > 0;
++}
++
++bool latch(Frame& frame) {
++  static uint32_t s_change = 0, s_rounds = 0, s_next = 0, s_last = 0;
++  static float s_shown = 0.f;
++  uint32_t spellTiles = 0;
++  {
++    std::lock_guard lock{g_mutex};
++    if (g_set.life <= 0)
++      return false;
++    --g_set.life;
++    s_block = g_set.block;
++    frame.tiles = g_set.tiles;
++    spellTiles = g_set.spellTiles;
++    frame.tile = g_set.tile;
++    frame.cols = g_set.cols;
++    frame.mode = g_set.mode;
++    std::memset(frame.dark, 0, sizeof frame.dark);
++    for (uint32_t t = 0; t < frame.tiles; t++) {
++      const float* c = s_block.lights[s_block.lightOf[t / 4][t % 4]].color;
++      if (c[0] + c[1] + c[2] <= 0.f)
++        frame.dark[t / 64] |= uint64_t{1} << (t % 64);
++    }
++    if (s_change != g_set.change) {  // another room: painted until its maps are there
++      s_shown = 0.f;
++      s_rounds = s_next = 0;
++    } else if (frame.number - s_last > 1u) {  // not drawn for a while
++      s_rounds = std::min(s_rounds, 1u);
++      s_next = 0;
++    }
++    s_change = g_set.change;
++  }
++  if (g_lost.exchange(false)) {
++    s_shown = 0.f;
++    s_rounds = s_next = 0;
++  }
++  s_last = frame.number;
++  if (s_rounds != 0u)
++    s_shown = std::min(1.f, s_shown + kFade);
++  // The room does not move, but for a door or a curtain: then a few maps a frame.
++  frame.still = s_next;
++  frame.stillEnd = std::min(s_next + (s_rounds < kRounds ? kBatch : std::max(2u, frame.tiles / 30u)), frame.tiles);
++  s_next = frame.stillEnd;
++  if (s_next >= frame.tiles) {
++    s_next = 0;
++    s_rounds = std::min(s_rounds + 1u, kRounds);
++  }
++  // From here on with the spells' maps, which are made every frame.
++  frame.spell = frame.tiles;
++  frame.tiles += spellTiles;
++  frame.shown = s_shown > 0.f;
++  s_block.head[2] = s_shown;
++  frame.block = push_uniform(reinterpret_cast<const uint8_t*>(&s_block), sizeof s_block).offset;
++  return true;
++}
++
++void rest() {
++  // Not at once: walking in and out of the room would make them again each time.
++  if (!g_still || ++g_rested < 20000u)
++    return;
++  g_lost = true;
++  g_still = g_moving = nullptr;
++  g_castGroup = g_readGroup = nullptr;
++  g_surfaceGroups.clear();
++  g_surfaceViews.clear();
++  g_bound = nullptr;
++}
++
++void set_surfaces(const void* data, size_t size) noexcept {
++  const auto* bytes = static_cast<const uint8_t*>(data);
++  uint32_t head[4] = {};
++  if (size >= sizeof head)
++    std::memcpy(head, bytes, sizeof head);
++  bool good = head[0] == 0x46534445u && head[1] == 2u && size >= 16 + uint64_t{head[2]} * sizeof(SurfaceEntry);
++  for (uint32_t i = 0; good && i < head[2]; i++) {
++    const auto& e = reinterpret_cast<const SurfaceEntry*>(bytes + 16)[i];
++    uint64_t need = 0;
++    for (uint32_t m = 0; m < e.levels && m < 16u; m++)
++      need += surface_layer(std::max(e.mapWidth >> m, 1u), std::max(e.mapHeight >> m, 1u)) * 3;
++    good = e.levels != 0u && e.levels < 16u && e.mapWidth - 1u < 4096u && e.mapHeight - 1u < 4096u && (e.mapWidth | e.mapHeight) % 4u == 0u &&
++           std::max(e.mapWidth, e.mapHeight) >> (e.levels - 1u) != 0u && e.size == need && e.at <= size && e.size <= size - e.at;
++  }
++  if (good)
++    g_surfaces = {bytes, size};
++  else
++    std::fprintf(stderr, "[room-light] the surfaces' file is not as expected: none\n");
++}
++
++bool has_surfaces() noexcept { return !g_surfaces.empty(); }
++
++uint32_t surface_of(uint32_t format, uint32_t width, uint32_t height, uint64_t hash) noexcept {
++  uint32_t count = 0;
++  const SurfaceEntry* const all = surface_entries(count);
++  for (uint32_t i = 0; i < count; i++)
++    if (all[i].hash == hash && all[i].format == format && all[i].width == width && all[i].height == height)
++      return i + 1;
++  return 0;
++}
++
++void encode(const wgpu::CommandEncoder& cmd, const Pass& pass) {
++  g_rested = 0;
++  if (pass.drawn && g_readGroup)
++    return;
++  prepare();
++  for (int i = 0; i < 2; i++)
++    if (!g_cast[i])
++      g_cast[i] = make_cast(i != 0);
++  if (!g_clear)
++    g_clear = make_clear();
++  static const bool s_log = std::getenv("AURORA_ROOM_LIGHT_LOG") != nullptr;
++  if (s_log && pass.frame.number % 60u == 0u) {
++    uint32_t room = 0, bodies = 0, skinned = 0, roomIdx = 0, bodyIdx = 0;
++    for (const Caster& c : pass.casters) {
++      (c.room ? room : bodies)++;
++      (c.room ? roomIdx : bodyIdx) += c.count;
++      skinned += c.skinned;
++    }
++    std::fprintf(stderr, "[room-light] frame=%u mode=%d tiles=%u still=%u-%u room=%u/%u bodies=%u/%u skinned=%u\n",
++                 pass.frame.number, pass.frame.mode, pass.frame.tiles, pass.frame.still, pass.frame.stillEnd, room,
++                 roomIdx, bodies, bodyIdx, skinned);
++  }
++  const auto maps = [&](const wgpu::TextureView& view, bool room, uint32_t first, uint32_t end, const char* label) {
++    const bool all = first == 0u && end == pass.frame.tiles;
++    const webgpu::gpu_prof::Zone zone{cmd, label};
++    const wgpu::RenderPassDepthStencilAttachment depth{
++        .view = view,
++        .depthLoadOp = all ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
++        .depthStoreOp = wgpu::StoreOp::Store,
++        .depthClearValue = 0.f,
++    };
++    const wgpu::RenderPassDescriptor desc{.label = label, .depthStencilAttachment = &depth};
++    auto out = cmd.BeginRenderPass(&desc);
++    const std::array<uint32_t, 2> frameOffsets{pass.frame.block, pass.frame.camera};
++    for (uint32_t t = first; t < end; t++) {
++      if (!room && (pass.frame.dark[t / 64] >> (t % 64) & 1u) != 0u)
++        continue;
++      if (all && std::none_of(pass.casters.begin(), pass.casters.end(), [&](const Caster& c) {
++            return c.room == room && (c.maps[t / 64] >> (t % 64) & 1u) != 0u;
++          }))
++        continue;
++      const uint32_t size = pass.frame.tile, x = t % pass.frame.cols * size, y = t / pass.frame.cols * size;
++      out.SetViewport(static_cast<float>(x), static_cast<float>(y), static_cast<float>(size), static_cast<float>(size), 0.f, 1.f);
++      out.SetScissorRect(x, y, size, size);
++      if (!all) {
++        out.SetPipeline(g_clear);
++        out.Draw(3);
++      }
++      int set = -1;
++      for (const Caster& c : pass.casters) {
++        if (c.room != room || (c.maps[t / 64] >> (t % 64) & 1u) == 0u)
++          continue;
++        if (set != static_cast<int>(c.skinned)) {
++          set = c.skinned;
++          out.SetPipeline(g_cast[set]);
++          out.SetBindGroup(0, g_castGroup, frameOffsets.size(), frameOffsets.data());
++        }
++        const std::array<uint32_t, 2> offsets{c.constants, c.shared};
++        out.SetBindGroup(1, gxcore::draw_uniform_group(), offsets.size(), offsets.data());
++        out.SetVertexBuffer(0, g_vertexBuffer, c.verts, c.vertsSize);
++        out.SetIndexBuffer(g_indexBuffer, wgpu::IndexFormat::Uint16, c.indices, c.indicesSize);
++        out.DrawIndexed(c.count, 1, 0, 0, t);
++      }
++    }
++    out.End();
++  };
++  if (pass.frame.stillEnd > pass.frame.still)
++    maps(g_still, true, pass.frame.still, pass.frame.stillEnd, "Room shadows");
++  if (pass.frame.shown && pass.frame.tiles > pass.frame.spell)
++    maps(g_still, true, pass.frame.spell, pass.frame.tiles, "Spell shadows");
++  if (pass.frame.shown)
++    maps(g_moving, false, 0, pass.frame.tiles, "Body shadows");
++}
++
++void bind(const wgpu::RenderPassEncoder& pass, const Pass& room, uint32_t surface) {
++  const std::array<uint32_t, 2> offsets{room.frame.block, room.frame.camera};
++  auto& group = surface < 16u ? g_readGroup : g_surfaceGroups[surface];
++  if (!group)
++    group = read_group(surface);
++  pass.SetBindGroup(0, group, offsets.size(), offsets.data());
++}
++
++namespace {
++// Light in the air, at half size: along each line of sight, how much of the
++// window lamps' light passes there (their shadow maps say), and the glow of
++// the flames, which has a formula. A: how far away the surface is.
++constexpr const char* kAirShader = R"(
++struct Params { proj: vec4f, depth: vec4f, vp: vec4f, size: vec4f, axis: array<vec4f, 4> };
++@group(1) @binding(0) var depthTex: DEPTH_TYPE;
++@group(1) @binding(1) var<uniform> P: Params;
++@group(1) @binding(2) var airTex: texture_2d<f32>;
++@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
++  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
++  return vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
++}
++fn view_at(p: vec2i) -> vec3f {
++  let raw = textureLoad(depthTex, clamp(p, vec2i(0), vec2i(P.size.xy) - 1), 0);
++  let n = (max(raw, 1e-6) - P.depth.z) / (P.depth.w - P.depth.z);
++  let z = P.depth.y / (n - P.depth.x);
++  let c = vec2f(p) + vec2f(0.5);
++  let nx = (c.x - P.vp.x) / P.vp.z * 2.0 - 1.0;
++  let ny = 1.0 - (c.y - P.vp.y) / P.vp.w * 2.0;
++  return vec3f(-z * (nx + P.proj.y) / P.proj.x, -z * (ny + P.proj.w) / P.proj.z, z);
++}
++fn passes(m: u32, w: vec3f, turn: f32) -> f32 {
++  var q = rl_uvz(m, w);
++  // Dust blurs a beam's sides: each step looks a little beside its place.
++  q += vec3f(vec2f(cos(turn), sin(turn)) * (12.0 * sqrt(fract(turn * 7.31))), 0.0);
++  let cols = u32(rl_room.head.y);
++  let lo = vec2f(f32(m % cols), f32(m / cols)) * rl_room.head.x + 1.0;
++  let at = clamp(q.xy, lo, lo + rl_room.head.x - 2.0) / vec2f(textureDimensions(rl_still));
++  let z = max(q.z, 0.0);
++  return textureSampleCompareLevel(rl_still, rl_cmp, at, z) * textureSampleCompareLevel(rl_moving, rl_cmp, at, z);
++}
++@fragment fn march(@builtin(position) at: vec4f) -> @location(0) vec4f {
++  let v = view_at(vec2i(at.xy) * 2);
++  let o = vec3f(rl_cam.pos[0].w, rl_cam.pos[1].w, rl_cam.pos[2].w);
++  let eye = rl_turn(vec3f(P.axis[0].w, P.axis[1].w, P.axis[2].w) - o);
++  let ray = rl_turn(vec3f(dot(P.axis[0].xyz, v), dot(P.axis[1].xyz, v), dot(P.axis[2].xyz, v)));
++  let far = length(ray);
++  if (!(far > 1.0) || rl_room.head.z <= 0.0) { return vec4f(0.0); }
++  let dir = ray / far;
++  // Only inside the room.
++  let lo = rl_room.soft_lo.xyz;
++  let hi = lo + vec3f(rl_room.mode.yzw - 1u) / rl_room.soft_step.xyz;
++  let inv = 1.0 / select(dir, vec3f(1e-5), abs(dir) < vec3f(1e-5));
++  let a = (lo - eye) * inv; let b = (hi - eye) * inv;
++  let near3 = min(a, b); let far3 = max(a, b);
++  let t0 = max(0.0, max(near3.x, max(near3.y, near3.z)));
++  let t1 = min(min(far, 6000.0), min(far3.x, min(far3.y, far3.z)));
++  var sum = vec3f(0.0);
++  let noise = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715))));
++  let count = u32(rl_room.head.w);
++  for (var i = 0u; i < count; i++) {
++    let l = rl_room.lights[i];
++    if (max(l.color.r, max(l.color.g, l.color.b)) < 0.01) { continue; }
++    if ((l.info.w & 64u) != 0u) {
++      let to = l.flame.xyz - eye;
++      let along = dot(to, dir);
++      let h = sqrt(max(dot(to, to) - along * along, 0.0) + 500.0);
++      sum += l.color.rgb * select(vec3f(1.1, 0.75, 0.55), vec3f(0.8), (l.info.w & 2048u) != 0u) / (1.0 + h * h / 8000.0) * (atan((min(far, 6000.0) - along) / h) + atan(along / h)) / h * 2.4
++        * smoothstep(30.0, 260.0, length(to));  // a flame at the camera would veil the whole picture
++    }
++    if ((l.info.w & 256u) == 0u || t1 <= t0) { continue; }
++    let steps = select(24, 10, (l.info.w & 128u) != 0u);
++    let step = (t1 - t0) / f32(steps);
++    var air = 0.0;
++    for (var s = 0; s < steps; s++) {
++      let w = eye + dir * (t0 + (f32(s) + noise) * step);
++      let to = l.pos.xyz - w;
++      let dist = length(to);
++      let k = dist / l.pos.w;
++      if (k >= 1.0) { continue; }
++      var m = l.info.x;
++      var amount = 1.0;
++      if (l.info.z == 0u) {
++        let q = abs(to);
++        var face = select(4u, 5u, to.z > 0.0);
++        if (q.x >= q.y && q.x >= q.z) { face = select(0u, 1u, to.x > 0.0); }
++        else if (q.y >= q.z) { face = select(2u, 3u, to.y > 0.0); }
++        if ((l.info.y & (1u << face)) == 0u) { continue; }
++        m += countOneBits(l.info.y & ((1u << face) - 1u));
++        amount = (1.0 - k * k) * (1.0 - k * k) / (1.0 + l.hi.w * k * k);
++      } else {
++        let c = vec4f(w, 1.0) * rl_room.tiles[m];
++        if (c.w <= 0.0) { continue; }
++        amount = 1.0 - smoothstep(0.88, 0.96, max(abs(c.x), abs(c.y)) / c.w);
++      }
++      if (amount < 0.01) { continue; }
++      air += amount * passes(m, w, (noise + f32(s) * 0.618034) * 6.2831853) * step;
++    }
++    // A beam shows against darker air; where all of the way is lit there is no beam, only fog.
++    air = 700.0 * (1.0 - exp(-air / 700.0)) * (1.0 - 0.9 * smoothstep(0.15, 0.5, air / (t1 - t0)));
++    // Dust sends light on more than back: beams stand out against the window.
++    let mid = l.pos.xyz - (eye + dir * (t0 + t1) * 0.5);
++    let ahead = max(dot(dir, normalize(mid)), 0.0);
++    // A flash lights the whole sky: little of it in the air, or it blinds.
++    sum += l.color.rgb * air * select(1.0, 0.05, (l.info.w & 128u) != 0u) * (0.0006 + 0.001 * ahead * ahead * ahead);
++  }
++  return vec4f(sum * rl_room.head.z, length(v));
++}
++// The candles' flames: a drop of light on each wick, upright, turned to the eye.
++fn flames(p: vec2i, far: f32) -> vec3f {
++  let v = view_at(p);
++  let o = vec3f(rl_cam.pos[0].w, rl_cam.pos[1].w, rl_cam.pos[2].w);
++  let eye = rl_turn(vec3f(P.axis[0].w, P.axis[1].w, P.axis[2].w) - o);
++  let dir = rl_turn(vec3f(dot(P.axis[0].xyz, v), dot(P.axis[1].xyz, v), dot(P.axis[2].xyz, v))) / max(far, 1.0);
++  var sum = vec3f(0.0);
++  for (var i = 0u; i < u32(rl_room.head.w); i++) {
++    let l = rl_room.lights[i];
++    if ((l.info.w & 1024u) == 0u) { continue; }
++    let to = l.flame.xyz + vec3f(0.0, 0.0, 6.0) - eye;
++    let along = dot(to, dir);
++    if (along < 5.0 || along > far + 8.0) { continue; }
++    let q = dir * along - to;
++    if (dot(q, q) > 400.0) { continue; }
++    let tall = 18.0 * l.flame.w;
++    let h = (q.z + 7.0) / tall;  // 0 the wick, 1 the tip
++    let wide = 2.9 * sqrt(max(h + 0.06, 0.0)) * (1.0 - smoothstep(0.15, 1.05, h)) * 2.0;
++    let d = length(q.xy) / max(wide, 0.05);
++    let inside = (1.0 - smoothstep(0.55, 1.0, d)) * step(-0.06, h) * step(h, 1.05);
++    let core = 1.0 - smoothstep(0.0, 0.75, d);
++    sum += inside * mix(vec3f(1.0, 0.36, 0.04), vec3f(1.0, 0.92, 0.62), core * core) * mix(0.55, 1.0, smoothstep(0.0, 0.3, h));
++  }
++  return min(sum, vec3f(1.0)) * rl_room.head.z;
++}
++// Back to full size: the neighbours at the same distance, which also takes the grain out.
++@fragment fn add(@builtin(position) at: vec4f) -> @location(0) vec4f {
++  let far = length(view_at(vec2i(at.xy)));
++  let base = vec2i((at.xy - 0.5) * 0.5) - 2;
++  let top = vec2i(textureDimensions(airTex)) - 1;
++  var sum = vec3f(0.0);
++  var weight = 1e-5;
++  for (var y = 0; y < 5; y++) {
++    for (var x = 0; x < 5; x++) {
++      let s = textureLoad(airTex, clamp(base + vec2i(x, y), vec2i(0), top), 0);
++      let g = exp(-abs(s.a - far) / (0.04 * far + 4.0)) + 1e-4;
++      sum += s.rgb * g;
++      weight += g;
++    }
++  }
++  let noise = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
++  let fire = flames(vec2i(at.xy), far);
++  let c = sum / weight;
++  let peak = max(c.r, max(c.g, max(c.b, 1e-4)));
++  return vec4f(max(c / peak * 0.10 * (1.0 - exp(-peak / 0.22)) + fire + noise / 255.0 * step(0.002, c.r + c.g + c.b), vec3f(0.0)), 1.0);
++}
++)";
++constexpr auto kAirFormat = wgpu::TextureFormat::RGBA16Float;
++
++struct {
++  uint32_t samples = 0;
++  wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
++  wgpu::BindGroupLayout layout;
++  wgpu::RenderPipeline march, add;
++  wgpu::Buffer params;
++  wgpu::Extent3D size{};
++  wgpu::TextureView depth, half, dummy;
++  wgpu::BindGroup marchGroup, addGroup;
++} g_air;
++
++void make_air(uint32_t samples, wgpu::TextureFormat format) {
++  std::string code = std::string(kStructs) + kBody + kRead + kAirShader;
++  code.replace(code.find("DEPTH_TYPE"), 10, samples > 1 ? "texture_depth_multisampled_2d" : "texture_depth_2d");
++  wgpu::ShaderSourceWGSL source{};
++  source.code = code.c_str();
++  const wgpu::ShaderModuleDescriptor moduleDesc{.nextInChain = &source, .label = "Light in the air"};
++  const auto module = g_device.CreateShaderModule(&moduleDesc);
++  const std::array entries{
++      wgpu::BindGroupLayoutEntry{.binding = 0,
++                                 .visibility = wgpu::ShaderStage::Fragment,
++                                 .texture = {.sampleType = wgpu::TextureSampleType::Depth,
++                                             .viewDimension = wgpu::TextureViewDimension::e2D,
++                                             .multisampled = samples > 1}},
++      wgpu::BindGroupLayoutEntry{.binding = 1,
++                                 .visibility = wgpu::ShaderStage::Fragment,
++                                 .buffer = {.type = wgpu::BufferBindingType::Uniform, .minBindingSize = 128}},
++      wgpu::BindGroupLayoutEntry{.binding = 2,
++                                 .visibility = wgpu::ShaderStage::Fragment,
++                                 .texture = {.sampleType = wgpu::TextureSampleType::Float,
++                                             .viewDimension = wgpu::TextureViewDimension::e2D}},
++  };
++  const wgpu::BindGroupLayoutDescriptor layoutDesc{.label = "Light in the air", .entryCount = entries.size(), .entries = entries.data()};
++  g_air.layout = g_device.CreateBindGroupLayout(&layoutDesc);
++  const std::array layouts{read_layout(), g_air.layout};
++  const wgpu::PipelineLayoutDescriptor pipelineLayoutDesc{.label = "Light in the air", .bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.data()};
++  const auto pipelineLayout = g_device.CreatePipelineLayout(&pipelineLayoutDesc);
++  const auto make = [&](const char* entry, wgpu::TextureFormat to, uint32_t count, bool onto) {
++    // Over the picture like a screen: never past white.
++    const wgpu::BlendState blend{
++        .color = {.operation = wgpu::BlendOperation::Add, .srcFactor = wgpu::BlendFactor::OneMinusDst, .dstFactor = wgpu::BlendFactor::One},
++        .alpha = {.operation = wgpu::BlendOperation::Add, .srcFactor = wgpu::BlendFactor::Zero, .dstFactor = wgpu::BlendFactor::One},
++    };
++    const wgpu::ColorTargetState target{.format = to, .blend = onto ? &blend : nullptr};
++    const wgpu::FragmentState fragment{.module = module, .entryPoint = entry, .targetCount = 1, .targets = &target};
++    const wgpu::RenderPipelineDescriptor desc{
++        .label = "Light in the air",
++        .layout = pipelineLayout,
++        .vertex = {.module = module, .entryPoint = "vs"},
++        .primitive = {.topology = wgpu::PrimitiveTopology::TriangleList},
++        .multisample = {.count = count},
++        .fragment = &fragment,
++    };
++    return g_device.CreateRenderPipeline(&desc);
++  };
++  g_air.march = make("march", kAirFormat, 1, false);
++  g_air.add = make("add", format, samples, true);
++  g_air.samples = samples;
++  g_air.format = format;
++  g_air.depth = nullptr;  // its bind groups follow the layout
++}
++} // namespace
++
++bool airy() noexcept {
++  std::lock_guard lock{g_mutex};
++  return g_set.life > 0 && g_set.mode == Dramatic;
++}
++
++void air(const wgpu::CommandEncoder& cmd, const Pass& room, const ssao::Scene& scene, const wgpu::TextureView& color,
++         const wgpu::TextureView& resolve, const wgpu::TextureView& depth, const wgpu::Extent3D& size, uint32_t msaaSamples,
++         const PhotoView* photo) {
++  if (!room.on || room.frame.mode != Dramatic || !room.frame.shown || !scene.valid || scene.width <= 0.f ||
++      scene.height <= 0.f || scene.p00 == 0.f || scene.p11 == 0.f || !depth || !g_readGroup)
++    return;
++  const auto format = webgpu::g_graphicsConfig.surfaceConfiguration.format;
++  if (g_air.samples != msaaSamples || g_air.format != format)
++    make_air(msaaSamples, format);
++  if (!g_air.params) {
++    const wgpu::BufferDescriptor desc{.label = "Light in the air", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, .size = 128};
++    g_air.params = g_device.CreateBuffer(&desc);
++    const wgpu::TextureDescriptor none{.label = "None", .usage = wgpu::TextureUsage::TextureBinding, .size = {1, 1, 1}, .format = kAirFormat};
++    g_air.dummy = g_device.CreateTexture(&none).CreateView();
++  }
++  if (g_air.depth.Get() != depth.Get() || g_air.size.width != size.width || g_air.size.height != size.height) {
++    const wgpu::TextureDescriptor desc{
++        .label = "Light in the air",
++        .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding,
++        .size = {(size.width + 1) / 2, (size.height + 1) / 2, 1},
++        .format = kAirFormat,
++    };
++    g_air.half = g_device.CreateTexture(&desc).CreateView();
++    g_air.depth = depth;
++    g_air.size = size;
++    const auto group = [&](const wgpu::TextureView& tex) {
++      const std::array entries{
++          wgpu::BindGroupEntry{.binding = 0, .textureView = depth},
++          wgpu::BindGroupEntry{.binding = 1, .buffer = g_air.params, .size = 128},
++          wgpu::BindGroupEntry{.binding = 2, .textureView = tex},
++      };
++      const wgpu::BindGroupDescriptor d{.label = "Light in the air", .layout = g_air.layout, .entryCount = entries.size(), .entries = entries.data()};
++      return g_device.CreateBindGroup(&d);
++    };
++    g_air.marchGroup = group(g_air.dummy);
++    g_air.addGroup = group(g_air.half);
++  }
++  // The photo's camera stands in the game's view space: its own projection (as
++  // photo::projection in common.cpp has it), its axes and its place there.
++  static const PhotoView kGame{};
++  const PhotoView& eye = photo != nullptr ? *photo : kGame;
++  const float ys = eye.zoom, xs = eye.aspect > 0.f ? eye.zoom * scene.p11 / (scene.p00 * eye.aspect) : eye.zoom;
++  const float params[32] = {scene.p00 * xs, scene.p02 * xs, scene.p11 * ys, scene.p12 * ys, scene.a, scene.b, scene.minDepth, scene.maxDepth,
++                            scene.left, scene.top, scene.width, scene.height, static_cast<float>(size.width),
++                            static_cast<float>(size.height), 0.f, 0.f,
++                            eye.rot[0][0], eye.rot[0][1], eye.rot[0][2], eye.pos[0],
++                            eye.rot[1][0], eye.rot[1][1], eye.rot[1][2], eye.pos[1],
++                            eye.rot[2][0], eye.rot[2][1], eye.rot[2][2], eye.pos[2], 0.f, 0.f, 0.f, 0.f};
++  webgpu::g_queue.WriteBuffer(g_air.params, 0, params, sizeof params);
++  const webgpu::gpu_prof::Zone zone{cmd, "Light in the air"};
++  const auto draw = [&](const wgpu::RenderPipeline& pipeline, const wgpu::BindGroup& own, const wgpu::TextureView& to,
++                        const wgpu::TextureView& resolved, bool load) {
++    const wgpu::RenderPassColorAttachment attachment{.view = to, .resolveTarget = resolved,
++                                                     .loadOp = load ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
++                                                     .storeOp = wgpu::StoreOp::Store};
++    const wgpu::RenderPassDescriptor desc{.label = "Light in the air", .colorAttachmentCount = 1, .colorAttachments = &attachment};
++    auto pass = cmd.BeginRenderPass(&desc);
++    pass.SetPipeline(pipeline);
++    bind(pass, room);
++    pass.SetBindGroup(1, own);
++    pass.Draw(3);
++    pass.End();
++  };
++  draw(g_air.march, g_air.marchGroup, g_air.half, nullptr, false);
++  draw(g_air.add, g_air.addGroup, color, msaaSamples > 1 ? resolve : nullptr, true);
++}
++
++bool relight_body(std::string& wgsl) {
++  const std::string_view head = "@invariant @builtin(position) pos: vec4f,", clip = "o.pos = clip;", own = "in.color0";
++  const size_t light = wgsl.find("o.color0 = calc_lighting_chn0("), main = wgsl.find("fn fs_main(");
++  const size_t body = main == std::string::npos ? main : wgsl.find("{\n", main);
++  if (wgsl.find(head) == std::string::npos || light == std::string::npos || body == std::string::npos ||
++      wgsl.find("let _normal = normalize(") == std::string::npos || wgsl.find(own, body) == std::string::npos)
++    return false;
++  // From the back, so that the places found stay right.
++  for (size_t at = wgsl.rfind(own); at != std::string::npos && at > body; at = wgsl.rfind(own, at - 1))
++    wgsl.replace(at, own.size(), "rl_col0");
++  wgsl.insert(body + 2, "    let rl_col0 = vec4f(rl_body(in.color0.rgb, in.rl, in.rln, in.pos.xy), in.color0.a);\n");
++  wgsl.insert(light, "o.rl = rl_turn(viewpos.xyz - vec3f(rl_cam.pos[0].w, rl_cam.pos[1].w, rl_cam.pos[2].w));\n    o.rln = rl_turn(_normal);\n    ");
++  wgsl.insert(wgsl.find(head) + head.size(), "\n    @location(15) rl: vec3f,\n    @location(14) rln: vec3f,");
++  wgsl += kStructs;
++  wgsl += kBody;
++  wgsl += kRead;
++  return true;
++}
++
++// A spell's light of the game's own that we give instead is marked (hle.c): left out here.
++void leave_ours(std::string& wgsl) {
++  for (int i = 0; i < 8; i++) {
++    const std::string light = "vxf.lights[" + std::to_string(i) + "].color", from = "vec3f(" + light + ".rgb)";
++    const std::string to = "select(" + from + ", vec3f(0.0), " + light + ".a == " + std::to_string(kOurs) + ")";
++    for (size_t at = wgsl.find(from); at != std::string::npos; at = wgsl.find(from, at + to.size()))
++      wgsl.replace(at, from.size(), to);
++  }
++}
++
++// Surface detail: what the maps beside a room's picture say of it.
++constexpr const char* kLook = R"(
++@group(0) @binding(5) var rl_map: texture_2d_array<f32>;
++@group(0) @binding(6) var rl_map_samp: sampler;
++fn rl_look(base: vec3f, uv: vec2f, w: vec3f, away: vec3f) {
++  let map = textureSample(rl_map, rl_map_samp, uv, 0);
++  let like = textureSample(rl_map, rl_map_samp, uv, 1);
++  let third = textureSample(rl_map, rl_map_samp, uv, 2).xy;
++  let open = third.x;
++  let px = dpdx(w); let py = dpdy(w);
++  let ux = dpdx(uv); let uy = dpdy(uv);
++  if (rl_room.surface.x <= 0.0 || rl_room.mode.x != 3u || textureDimensions(rl_map).x < 2u) { return; }
++  let n = normalize(away);
++  // Which way the picture's columns and rows run over the surface.
++  let a = cross(py, n); let b = cross(n, px);
++  let turn = sign(dot(px, a));
++  let u = (a * ux.x + b * uy.x) * turn;
++  let v = (a * ux.y + b * uy.y) * turn;
++  if (!(dot(u, u) > 1e-18) || !(dot(v, v) > 1e-18) || !(dot(n, n) > 0.5)) { return; }
++  let slope = (map.xy * 255.0 - 128.0) / 127.0;
++  let up = sqrt(max(1.0 - dot(slope, slope), 0.05));
++  rl_eye = normalize(rl_turn(-vec3f(rl_cam.pos[0].w, rl_cam.pos[1].w, rl_cam.pos[2].w)) - w);
++  // A ceiling is seen where the light grazes it: half the relief.
++  let bent = normalize(n * up + (normalize(u) * slope.x + normalize(v) * slope.y) * rl_room.surface.x * mix(1.0, 0.4, smoothstep(0.5, 0.9, -n.z)));
++  if (!(dot(bent, bent) > 0.5) || !(dot(rl_eye, rl_eye) > 0.5)) { rl_eye = vec3f(0.0); return; }  // a sliver of a triangle
++  rl_bump = bent;
++  rl_like = vec4f(like.x, like.y, mix(1.0, open, rl_room.surface.z), 1.0);
++  rl_base = base;
++  rl_glow = third.y;
++}
++)";
++
++bool relight(std::string& wgsl) {
++  const auto swap = [&](std::string_view from, std::string_view to) {
++    const size_t at = wgsl.find(from);
++    if (at == std::string::npos)
++      return false;
++    wgsl.replace(at, from.size(), to);
++    return true;
++  };
++  const std::string before = wgsl;
++  // The picture on the surface, for rl_look: the one other texture, or number 3
++  // where there are more (1 is what glows by itself, 5 what is cut out).
++  std::string look;
++  size_t pictures = 0;
++  const bool more = wgsl.find("textureSample(tex3, samp3, uv)") != std::string::npos;
++  for (char t = '1'; t <= '7'; t++) {
++    if (more && t != '3')
++      continue;
++    const std::string sample = std::string("textureSample(tex") + t + ", samp" + t + ", uv)";
++    const size_t at = wgsl.find(sample), from = at == std::string::npos ? at : wgsl.rfind("let uv = ", at);
++    if (from == std::string::npos)
++      continue;
++    const std::string uv = wgsl.substr(from + 9, wgsl.find(';', from) - from - 9);
++    if (++pictures == 1 && uv.size() == 9 && uv.starts_with("in.uv") && uv.ends_with(".xy"))
++      look = std::string("    rl_look(textureSample(tex") + t + ", samp" + t + ", " + uv + ").rgb, " + uv + ", in.rl, rl_away);\n";
++  }
++  if (pictures != 1)
++    look.clear();
++  if (swap("@invariant @builtin(position) pos: vec4f,", "@invariant @builtin(position) pos: vec4f,\n    @location(15) rl: vec3f,") &&
++      swap("o.pos = clip;", "o.pos = clip;\n    o.rl = in.rawpos;") &&
++      swap("textureSample(tex0, samp0, uv)", "rl_swap(textureSample(tex0, samp0, uv), in.rl, rl_away, in.pos.xy)")) {
++    // The surface's direction, taken where every pixel passes: at the start.
++    const size_t main = wgsl.find("fn fs_main(");
++    const size_t body = main == std::string::npos ? main : wgsl.find("{\n", main);
++    if (body != std::string::npos) {
++      if (!swap("return vec4f(prev) / 255.0;", "return vec4f(rl_end(vec3f(prev.rgb) / 255.0), f32(prev.a) / 255.0);"))
++        swap("vec3f(prev.rgb >> vec3u(2u)) / 63.0,", "rl_end(vec3f(prev.rgb >> vec3u(2u)) / 63.0),");
++      const bool points = wgsl.find("rawnormal: vec3f") != std::string::npos;
++      wgsl.insert(body + 2, (points ? "    let rl_away = rl_round(cross(dpdy(in.rl), dpdx(in.rl)), in.rln, in.rlc);\n"
++                                    : "    let rl_away = cross(dpdy(in.rl), dpdx(in.rl));\n") + look);
++      if (points) {
++        swap("\n    @location(15) rl: vec3f,", "\n    @location(15) rl: vec3f,\n    @location(14) rln: vec3f,\n    @location(13) @interpolate(flat) rlc: vec3f,");
++        swap("o.rl = in.rawpos;", "o.rl = in.rawpos;\n    o.rln = in.rawnormal;\n    o.rlc = in.rawnormal;");
++      }
++      wgsl += kStructs;
++      wgsl += kBody;
++      wgsl += kLook;
++      wgsl += kRead;
++      wgsl += "fn rl_swap(map: vec4f, w: vec3f, away: vec3f, px: vec2f) -> vec4f { return vec4f(rl_light(map.rgb, w, away, px), map.a); }\n";
++      return true;
++    }
++  }
++  wgsl = before;
++  static bool s_told = false;
++  if (!std::exchange(s_told, true))
++    std::fprintf(stderr, "[room-light] a room shader has another form than expected: it keeps its painted light\n");
++  return false;
++}
++
++} // namespace aurora::gfx::room_light
+diff --git a/graphics/aurora/lib/gfx/room_light.hpp b/graphics/aurora/lib/gfx/room_light.hpp
+new file mode 100644
+index 0000000..de2e329
+--- /dev/null
++++ b/graphics/aurora/lib/gfx/room_light.hpp
+@@ -0,0 +1,114 @@
++#pragma once
++
++// GXRuntime recomp patch: real lamps with moving shadows for the rooms whose
++// light is painted into light maps. Each lamp has
++// shadow maps: the frame's own draws, drawn again as depth from where the
++// lamp hangs. The read of the painted light inside the game's own shader is
++// then replaced (gxcore's PipelineConfig.glow == 2):
++//   Moving:  the painted light, less what a moving body keeps from it now.
++//   Dynamic: no painted light at all; the sum of the lamps, each shadowed, and
++//            the room's soft light. What is painted white shines by itself and stays.
++// All of it is in world space (the room's vertices are), so the frames in
++// between and photo mode need nothing of their own.
++
++#include "../webgpu/gpu.hpp"
++
++#include <array>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace aurora::gfx {
++struct PhotoView;
++namespace ssao {
++struct Scene;
++}
++} // namespace aurora::gfx
++
++namespace aurora::gfx::room_light {
++
++// Dramatic: Dynamic with deeper shade, stronger lamps, and light in the air.
++enum Mode : int { Off = 0, Moving = 1, Dynamic = 2, Dramatic = 3 };
++// Added to a lamp's faces (its float 7).
++enum Flag : uint32_t { kFlame = 64, kFlash = 128, kAir = 256, kExtra = 512, kCandle = 1024, kSpell = 2048, kPool = 1 << 18 };  // kSpell: comes, goes and moves (with kExtra, last in the list); from 4096 on: how high a candle burns, 32 = 1
++
++constexpr int kFloats = 20;
++// A room's light (host/room_light.c fills it): its lamps, kFloats floats each;
++// the glass, boxes that cast nothing (low corner, high corner); and the light no
++// lamp accounts for, a grid of colours over the room (8 bits each, 1 = top).
++struct Room {
++  const float* lamps;
++  const float* glass;
++  const uint32_t* soft;
++  int lampCount, glassCount;
++  int dim[3];
++  float lo[3], step[3], top;
++  float surface[4];  // surface detail (Dramatic): depth of the bumps, shine, dark of the hollows; 0: off
++};
++// Game thread, with each camera. Null: no lamps.
++void set_room(const Room* room, int mode) noexcept;
++
++// The frame being recorded (the recording thread's own).
++struct Frame {
++  uint32_t number = UINT32_MAX;
++  bool tried = false, on = false;
++  uint64_t dark[4]{};              // maps of lamps that are out just now
++  int mode = Off;
++  bool shown = false;              // the lamps, or the painted light until their maps are there
++  uint32_t block = 0;              // the lights and shadow matrices, in the frame's uniforms
++  uint32_t camera = UINT32_MAX;    // VertexShaderConstants of a room draw: world to view
++  float view[3][4] = {};           // ... the matrix itself
++  uint32_t tiles = 0;              // shadow maps of all lights
++  uint32_t spell = 0;              // from this one on they are spells': the room too is drawn into them every frame
++  uint32_t tile = 0, cols = 0;     // how large, and how many side by side
++  uint32_t still = 0, stillEnd = 0;  // those whose room is drawn again this frame
++};
++extern Frame g_frame;
++bool wanted() noexcept;
++// Once a frame, at its first room draw: false while there are no lights.
++bool latch(Frame& frame);
++
++// A draw that casts a shadow.
++struct Caster {
++  uint32_t verts, vertsSize, indices, indicesSize, count, constants, shared;
++  bool room, skinned;
++  std::array<uint64_t, 4> maps{~0ull, ~0ull, ~0ull, ~0ull};  // a body's: a bit for each map it can show in
++};
++// Recording thread: where the vertices of a body are, in the camera's space, by
++// their offset in the frame's vertices; and from that the maps it can show in.
++void note_body(uint32_t verts, uint32_t size, const float lo[3], const float hi[3]);
++void find_maps(Caster& body);
++// What an EFB pass with room draws needs, collected when it is sealed.
++struct Pass {
++  bool on = false;
++  bool drawn = false;  // an earlier pass of the frame had the same maps made
++  Frame frame;
++  std::vector<Caster> casters;
++};
++// Render worker, before that pass: its shadow maps.
++void encode(const wgpu::CommandEncoder& cmd, const Pass& pass);
++// Render worker, after the scene's last pass: the light the air shows, the beams
++// through windows and the glow round flames (Dramatic), added to the EFB.
++bool airy() noexcept;
++void air(const wgpu::CommandEncoder& cmd, const Pass& room, const ssao::Scene& scene, const wgpu::TextureView& color,
++         const wgpu::TextureView& resolve, const wgpu::TextureView& depth, const wgpu::Extent3D& size, uint32_t msaaSamples,
++         const PhotoView* photo);  // photo mode's own camera, or null
++// Render worker, for a scene with no lamps: the maps are freed after a while.
++void rest();
++// Group 0 of the room's pipelines, and its bind for one pass.
++wgpu::BindGroupLayout read_layout();
++void bind(const wgpu::RenderPassEncoder& pass, const Pass& room, uint32_t surface = 0);
++// The maps of the rooms' surfaces (res/surface.bin; stays the caller's, for good), and
++// which of them belongs to a texture, by its Dolphin name's parts: 0 = none.
++void set_surfaces(const void* data, size_t size) noexcept;
++bool has_surfaces() noexcept;
++uint32_t surface_of(uint32_t format, uint32_t width, uint32_t height, uint64_t hash) noexcept;
++// The game's shader with the painted light replaced; false: left as it was.
++bool relight(std::string& wgsl);
++// The same for a body the game lights itself (glow == 3).
++bool relight_body(std::string& wgsl);
++// Leaves the marked lights of the game out (ROOM_LIGHT_OURS in the host's room_light.h).
++constexpr int kOurs = 0xA5;
++void leave_ours(std::string& wgsl);
++
++} // namespace aurora::gfx::room_light
 diff --git a/graphics/aurora/lib/gfx/ssao.cpp b/graphics/aurora/lib/gfx/ssao.cpp
 new file mode 100644
 index 0000000..14cfeef
@@ -10641,7 +12657,7 @@ index 50dbb71..50019cf 100644
      return;
    }
 diff --git a/graphics/aurora/lib/webgpu/gpu.cpp b/graphics/aurora/lib/webgpu/gpu.cpp
-index 7aff76e..4b3892f 100644
+index 7aff76e..43314d8 100644
 --- a/graphics/aurora/lib/webgpu/gpu.cpp
 +++ b/graphics/aurora/lib/webgpu/gpu.cpp
 @@ -1,7 +1,9 @@
@@ -10704,7 +12720,51 @@ index 7aff76e..4b3892f 100644
  #endif
      }
      // Stash for GraphicsConfig fill after device create (device request below).
-@@ -1051,7 +1066,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -957,10 +972,6 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+         "emit_hlsl_debug_symbols",
+ #endif
+ #endif
+-#ifdef NDEBUG
+-        "skip_validation",
+-        "disable_robustness",
+-#endif
+ #ifndef ANDROID
+         "use_user_defined_labels_in_backend",
+ #endif
+@@ -968,13 +979,22 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+         "disable_symbol_renaming",
+         "enable_immediate_error_handling",
+         "gl_allow_context_on_multi_threads",
++#ifdef NDEBUG
++        "skip_validation",  // last: AURORA_GPU_VALIDATE leaves these two out
++        "disable_robustness",
++#endif
+     };
++#ifdef NDEBUG
++    const size_t enableCount = enableToggles.size() - (std::getenv("AURORA_GPU_VALIDATE") != nullptr ? 2 : 0);
++#else
++    const size_t enableCount = enableToggles.size();
++#endif
+     constexpr std::array disableToggles{
+         "timestamp_quantization",
+     };
+     wgpu::DawnTogglesDescriptor togglesDescriptor(wgpu::DawnTogglesDescriptor::Init{
+         .nextInChain = &cacheDescriptor,
+-        .enabledToggleCount = enableToggles.size(),
++        .enabledToggleCount = enableCount,
+         .enabledToggles = enableToggles.data(),
+         .disabledToggleCount = disableToggles.size(),
+         .disabledToggles = disableToggles.data(),
+@@ -990,7 +1010,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+     });
+     deviceDescriptor.SetUncapturedErrorCallback(
+         [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
+-          if (g_initialized) {
++          if (g_initialized && std::getenv("AURORA_GPU_VALIDATE") == nullptr) {
+             FATAL("WebGPU error {}: {}", underlying(type), message);
+           } else {
+             Log.warn("WebGPU error {}: {}", underlying(type), message);
+@@ -1051,7 +1071,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        .surfaceConfiguration =
            wgpu::SurfaceConfiguration{
                .format = surfaceFormat,
@@ -10717,7 +12777,7 @@ index 7aff76e..4b3892f 100644
                .width = size.native_fb_width,
                .height = size.native_fb_height,
                .presentMode = presentMode,
-@@ -1123,9 +1142,19 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1123,9 +1147,19 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
    auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
    surfaceConfiguration.device = g_device;
@@ -10737,7 +12797,7 @@ index 7aff76e..4b3892f 100644
    }
    g_frameBuffer = create_render_texture(width, height, true);
    g_frameBufferResolved = create_render_texture(width, height, false);
-@@ -1133,6 +1162,87 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1133,6 +1167,87 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    g_CopyBindGroup = create_copy_bind_group(present_source());
  }
  
@@ -10826,7 +12886,7 @@ index 7aff76e..4b3892f 100644
    gfx::gpu_synchronize();
    if (!g_instance || !g_device) {
 diff --git a/graphics/aurora/lib/webgpu/gpu.hpp b/graphics/aurora/lib/webgpu/gpu.hpp
-index cd65d98..2fc8cd1 100644
+index cd65d98..575e068 100644
 --- a/graphics/aurora/lib/webgpu/gpu.hpp
 +++ b/graphics/aurora/lib/webgpu/gpu.hpp
 @@ -60,6 +60,26 @@ extern bool g_bcTexturesSupported;
@@ -10856,16 +12916,26 @@ index cd65d98..2fc8cd1 100644
  bool initialize(AuroraBackend backend, bool allowCpu);
  void shutdown();
  void release_surface() noexcept;
+@@ -79,6 +99,8 @@ void draw_clear(const wgpu::RenderPassEncoder& pass, bool clearColor, bool clear
+ size_t load_from_cache(void const* key, size_t keySize, void* value, size_t valueSize, void* userdata);
+ void store_to_cache(void const* key, size_t keySize, void const* value, size_t valueSize, void* userdata);
+ void cache_prune();
++// Once, from the settings at start: whether the prune leaves rows not used yet.
++void cache_keep_unused(bool keep);
+ void cache_shutdown();
+ 
+ } // namespace aurora::webgpu
 diff --git a/graphics/aurora/lib/webgpu/gpu_cache.cpp b/graphics/aurora/lib/webgpu/gpu_cache.cpp
-index acfa041..053f821 100644
+index acfa041..2acd55b 100644
 --- a/graphics/aurora/lib/webgpu/gpu_cache.cpp
 +++ b/graphics/aurora/lib/webgpu/gpu_cache.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include <utility>
 +#include <cstdlib>
  #include <cstring>
  #include <cstdint>
  #include <mutex>
-@@ -87,6 +88,7 @@ CREATE TABLE cache (
+@@ -87,6 +89,7 @@ CREATE TABLE cache (
    compressed INTEGER NOT NULL
  );
  DELETE FROM aurora_schema;
@@ -10873,7 +12943,7 @@ index acfa041..053f821 100644
  INSERT INTO aurora_schema VALUES ({});)",
        CACHE_SCHEMA);
    ret = sqlite::exec(db, cmd.c_str());
-@@ -99,6 +101,64 @@ INSERT INTO aurora_schema VALUES ({});)",
+@@ -99,6 +102,64 @@ INSERT INTO aurora_schema VALUES ({});)",
    return true;
  }
  
@@ -10938,7 +13008,7 @@ index acfa041..053f821 100644
  static bool cache_init_core() {
    Log.debug("SQLite version {}", sqlite3_libversion());
  
-@@ -121,6 +181,7 @@ static bool cache_init_core() {
+@@ -121,6 +182,7 @@ static bool cache_init_core() {
      Log.error("Failed to validate schema");
      return false;
    }
@@ -10946,9 +13016,28 @@ index acfa041..053f821 100644
  
    ret = sqlite3_prepare_v3(db, "SELECT value, size, compressed FROM cache WHERE key = ?", -1, SQLITE_PREPARE_PERSISTENT,
                             &load_stmt, nullptr);
-@@ -355,6 +416,14 @@ void store_to_cache(void const* key, size_t keySize, void const* value, size_t v
+@@ -354,8 +416,41 @@ void store_to_cache(void const* key, size_t keySize, void const* value, size_t v
+   cache_keys_used.push_back(keyHash);
  }
  
++static int prune_answer = -1;  // under cache_mutex: 1 keep, 0 prune, -1 not said yet
++static bool prune_waits = false;
++
++void cache_prune();
++
++void cache_keep_unused(bool keep) {
++  bool now = false;
++  {
++    std::lock_guard lock(cache_mutex);
++    if (prune_answer >= 0)
++      return;  // the settings at start decide
++    prune_answer = keep ? 1 : 0;
++    now = std::exchange(prune_waits, false) && !keep;
++  }
++  if (now)
++    cache_prune();
++}
++
  void cache_prune() {
 +  // GXRuntime recomp patch: a timing run (AURORA_GPU_TIME_LOG) asks for the
 +  // timestamp-query feature, which changes every Dawn cache key. Pruning to
@@ -10959,8 +13048,16 @@ index acfa041..053f821 100644
 +    return;
 +  }
    std::lock_guard lock(cache_mutex);
++  // GXRuntime recomp patch: the relit pipelines (gfx/room_light.hpp) are not
++  // built at start, so none of their rows has been used yet; while the lights
++  // are on they stay. Before the host has said (cache_keep_unused): then.
++  if (prune_answer != 0) {
++    prune_waits = prune_answer < 0;
++    return;
++  }
    if (!cache_init()) {
      return;
+   }
 diff --git a/graphics/aurora/lib/webgpu/gpu_prof.cpp b/graphics/aurora/lib/webgpu/gpu_prof.cpp
 index c8c9549..632b2b9 100644
 --- a/graphics/aurora/lib/webgpu/gpu_prof.cpp
@@ -15287,7 +17384,7 @@ index 9c2f7bb..6dd6411 100644
 +
  #endif
 diff --git a/include/gxruntime/aurora_backend.h b/include/gxruntime/aurora_backend.h
-index 6ef4cf4..0009128 100644
+index 6ef4cf4..44ca30f 100644
 --- a/include/gxruntime/aurora_backend.h
 +++ b/include/gxruntime/aurora_backend.h
 @@ -5,6 +5,7 @@
@@ -15331,7 +17428,7 @@ index 6ef4cf4..0009128 100644
  
  // C2: walk nonzero gxcore GapCounters into the process-global gap_report.
  // Call once before gap_report_write_json on the live Strikers path so
-@@ -40,6 +55,191 @@ void dol_aurora_set_efb_frame_fill(DolAuroraEfbFrameFillFn fn, void* user);
+@@ -40,6 +55,211 @@ void dol_aurora_set_efb_frame_fill(DolAuroraEfbFrameFillFn fn, void* user);
  // from shutdown (second call only bumps if counters grew).
  void dol_aurora_flush_gap_report(void);
  
@@ -15487,6 +17584,26 @@ index 6ef4cf4..0009128 100644
 +void dol_aurora_set_hdr(bool on);
 +// Ambient occlusion from the depth buffer: 0 = off, else its strength (1.5, 3).
 +void dol_aurora_set_ssao(float strength);
++// A room's lamps, in world space, with moving shadows (Aurora's
++// gfx/room_light.cpp set_room says what the floats are). mode 1: the painted
++// light stays, less what moving bodies block; 2: these lamps in its place;
++// 3: the same with deeper shade, stronger lamps and light in the air.
++// NULL: none. Set with each camera.
++typedef struct DolRoomLight {
++    const float* lamps;    // 20 floats each
++    const float* glass;    // 6 floats each: a box that casts nothing
++    const uint32_t* soft;  // the light no lamp accounts for: a grid of colours, 8 bits each
++    int lamp_count, glass_count;
++    int dim[3];
++    float lo[3], step[3], top;  // the grid's low corner and step; what a full byte is
++    float surface[4];  // surface detail, mode 3: depth of the bumps, shine, dark of the hollows; 0: off
++} DolRoomLight;
++void dol_aurora_set_room_light(const DolRoomLight* room, int mode);
++// Whether the lights are on at start: their shaders then stay in the disk cache.
++// Only the first call counts; the cache is not pruned before it.
++void dol_aurora_keep_room_shaders(bool keep);
++// The maps for it, a whole file (res/surface.bin, not in the repository): once, and it stays in memory.
++void dol_aurora_set_surfaces(const void* data, size_t size);
 +bool dol_aurora_hdr_available(void);
 +// HDR: the scene's highlights go up to 1 + gain times their SDR level.
 +void dol_aurora_set_hdr_highlight(float gain);

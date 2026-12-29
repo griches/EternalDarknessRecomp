@@ -21,6 +21,7 @@
 #include "host/interrupt.h"
 #include "host/mmio.h"
 #include "host/quickstate.h"
+#include "host/room_light.h"
 #include "host/sdk_map.h"
 #include "host/compat.h"
 #include "host/pad_sound.h"
@@ -605,6 +606,10 @@ static void continue_irq_callback(CPUState* cpu) {
         g_callback_active = false;
         break;
     }
+}
+
+bool hle_callback_pending(void) {
+    return g_callback_count != 0u || g_callback_active;
 }
 
 bool hle_poll_callback(CPUState* cpu) {
@@ -3625,6 +3630,7 @@ static bool cutscene_playing(CPUState* cpu) {
            guest_read_f32(cpu, g_letterbox_height) > 0.0f;
 }
 
+static void quick_swap(CPUState* cpu, bool pressed);
 static void hle_PADRead(CPUState* cpu) {
     u32 out = hle_arg_u32(cpu, 0);
     DolPadState state[4];
@@ -3716,6 +3722,7 @@ static void hle_PADRead(CPUState* cpu) {
         mem_write8(cpu, p + 11u, 0);
     }
     hle_set_u32(cpu, motor_mask);
+    quick_swap(cpu, controls_take_swap());  // last: it may go on in the game
 }
 
 static void hle_PADReset(CPUState* cpu) {
@@ -5639,6 +5646,144 @@ static void find_player_modes(CPUState* cpu) {
     fprintf(stderr, "[camera] the player's mode bits not found: looking closely is told by the game's zoom\n");
 }
 
+static u32 player_room(CPUState* cpu);  // with the spawn's
+
+// The game's moving lights: twelve pointers at GAME_LIGHTS, the first counts
+// most, each to one of the twelve lights at GAME_LIGHT_POOL (+0 id, +40 in use,
+// +42 room, +52 place, +64 colour, +68 strength, +108 the function that runs
+// it, SPELL_LIGHT_RUN for a cast's circle). It lights each corner of the room's
+// surfaces with them, through everything, and the bodies: where the renderer
+// has a spell's light of its own (room_light.c) this one is black for both.
+#define GAME_LIGHTS 0x80604E60u
+#define GAME_LIGHT_POOL 0x80604E90u
+#define GAME_LIGHT_SIZE 0x7Cu
+#define SPELL_LIGHT_RUN 0x801D6E00u
+#define SPELL_LIGHT_STRENGTH 100000.0f
+// The spells under way, linked by +20: +56 where the caster stood, +68 the id of
+// its light, +4081 what it is (6: the circle, whose spell is at +644).
+#define SPELLS_RUNNING 0x8061FCECu
+#define SPELL_CIRCLE 6u
+static u32 g_spell_light;        // the pool's entry that is ours to light, 0: none
+static bool g_spell_lights_found;
+static bool camera_collide(CPUState* cpu, const float start[3], const float end[3], float radius, float hit[3]);
+static bool camera_collide_known(void);
+
+// The spell whose light has this id: where its caster stood (the light's own
+// height is kept between 10 and 600, wherever the room's floor is) and whether
+// the circle is still being drawn. The creatures' lights of this kind have none.
+static bool spell_of_light(CPUState* cpu, u32 id, RoomSpell* spell) {
+    u32 o = mem_read32(cpu, SPELLS_RUNNING);
+    for (int i = 0; i < 64 && guest_ram_range_valid(cpu, o, 0xFF8u); i++, o = mem_read32(cpu, o + 20u)) {
+        const bool circle = mem_read8(cpu, o + 4081u) == SPELL_CIRCLE;
+        const u32 s = circle ? mem_read32(cpu, o + 644u) : o;
+        if (!guest_ram_range_valid(cpu, s, 0xFF8u) || mem_read32(cpu, s + 68u) != id)
+            continue;
+        float at[3];
+        for (u32 c = 0; c < 3u; c++)
+            at[c] = guest_read_f32(cpu, s + 56u + c * 4u);
+        if (!isfinite(at[0]) || !isfinite(at[1]) || !isfinite(at[2]))
+            return false;
+        memcpy(spell->at, at, sizeof at);
+        spell->cast = !circle;
+        return true;
+    }
+    return false;
+}
+
+// How far a light may go from the caster each way round, a few ways a frame
+// from when the spell begins; until then it stays by them.
+static void spell_ways(CPUState* cpu, RoomSpell* spell) {
+    static float free[ROOM_SPELL_WAYS];
+    static u32 id;
+    static int known;
+    if (spell->id != id) {
+        id = spell->id;
+        known = 0;
+        for (int i = 0; i < ROOM_SPELL_WAYS; i++)
+            free[i] = 0.0f;
+    }
+    if (id == 0u)
+        return;  // the next one is measured anew, whatever its number
+    const float from[3] = {spell->at[0], spell->at[1], spell->at[2] + 150.0f};
+    for (int n = 0; n < 4 && known < ROOM_SPELL_WAYS; n++, known++) {
+        const float a = 6.2831853f * (float)known / ROOM_SPELL_WAYS, x = cosf(a), y = sinf(a);
+        const float to[3] = {from[0] + x * 200.0f, from[1] + y * 200.0f, from[2]};
+        float hit[3];
+        free[known] = 170.0f;
+        if (camera_collide_known() && camera_collide(cpu, from, to, 15.0f, hit))
+            free[known] = fmaxf(0.0f, (hit[0] - from[0]) * x + (hit[1] - from[1]) * y - 30.0f);
+    }
+    memcpy(spell->free, free, sizeof free);
+}
+
+static void find_spell_light(CPUState* cpu, u32 room) {
+    static u32 last;
+    static float at[3];
+    static bool cast;
+    g_spell_light = 0u;
+    RoomSpell spell = {0};
+    // A scene has the lights (the game's 80157364): it hides a spell's, and holds it.
+    if (g_spell_lights_found && mem_read16(cpu, 0x8059B1C0u) != 0xFFFFu && mem_read8(cpu, 0x8059B1C3u) != 0u &&
+        mem_read32(cpu, 0x8059B20Cu) != 0u) {
+        room_light_spell(&spell);
+        return;
+    }
+    for (u32 i = 0; g_spell_lights_found && room_light_spells(room) && i < 12u; i++) {
+        const u32 e = mem_read32(cpu, GAME_LIGHTS + i * 4u);
+        if (e < GAME_LIGHT_POOL || e >= GAME_LIGHT_POOL + 12u * GAME_LIGHT_SIZE)
+            break;  // not set up yet
+        if (mem_read8(cpu, e + 40u) == 0u || mem_read16(cpu, e + 42u) != room ||
+            mem_read32(cpu, e + 108u) != SPELL_LIGHT_RUN || mem_read32(cpu, e) == 0u)
+            continue;
+        const u32 rgba = mem_read32(cpu, e + 64u);
+        const float strength = (float)(s32)mem_read32(cpu, e + 68u) / SPELL_LIGHT_STRENGTH;
+        const u32 id = mem_read32(cpu, e);
+        if (strength <= 0.0f || (g_spell_light != 0u && id != last))
+            continue;
+        if (!spell_of_light(cpu, id, &spell)) {
+            if (id != last)
+                continue;
+            memcpy(spell.at, at, sizeof at);  // the spell is over, its light still fades
+            spell.cast = cast;
+        }
+        for (u32 c = 0; c < 3u; c++)
+            spell.color[c] = (float)(rgba >> (24u - c * 8u) & 255u) / 255.0f;
+        spell.id = id;
+        spell.power = strength < 1.0f ? strength : fminf(1.0f + 0.12f * (strength - 1.0f), 1.6f);
+        g_spell_light = e;
+        if (id == last)
+            break;  // with two at once the first one stays
+    }
+    last = spell.id;
+    memcpy(at, spell.at, sizeof at);
+    cast = spell.cast;
+    spell_ways(cpu, &spell);
+    if (!room_light_spell(&spell))
+        g_spell_light = 0u;  // ours still fades from the one before: this one stays the game's
+}
+
+// As the game loads a light into GX (fn(light, ..., r6 slot)): for the room's
+// surfaces the entry's own, for a body one in a copy of the entry on the stack.
+static void drop_spell_light(CPUState* cpu) {
+    if (g_spell_light == 0u)
+        return;
+    const u32 lr = cpu->lr, entry = cpu->gpr[3] - 52u;
+    if (lr == 0x801F2F18u || lr == 0x801F2F3Cu) {
+        if (entry == g_spell_light) {
+            // Only marked: a surface not yet drawn with our lights keeps it.
+            const u32 ours = (cpu->gpr[1] - 0x640u) & ~15u;
+            for (u32 o = 0; o < 20u; o += 4u)
+                mem_write32(cpu, ours + o, mem_read32(cpu, cpu->gpr[3] + o));
+            mem_write8(cpu, ours + 15u, ROOM_LIGHT_OURS);
+            cpu->gpr[3] = ours;
+        }
+    } else if ((lr == 0x801E6770u || lr == 0x801E6794u || lr == 0x801E8B30u || lr == 0x801E8B54u ||
+                lr == 0x801E8C7Cu || lr == 0x801E8CA0u) &&
+               entry != g_spell_light && mem_read32(cpu, entry) == mem_read32(cpu, g_spell_light)) {
+        mem_write8(cpu, cpu->gpr[3] + 15u, ROOM_LIGHT_OURS);
+    }
+}
+
 static void notify_look_at(CPUState* cpu) {
     if (cpu->lr != g_camera_look_at_return)
         return;
@@ -5651,6 +5796,12 @@ static void notify_look_at(CPUState* cpu) {
         camera_set_examining(hidden, looking);
     }
     camera_look_at(cpu);
+    const u32 room = player_room(cpu);
+    room_candles(cpu, ed_at(0x8058AFC0u));
+    find_spell_light(cpu, room);
+    // Which of the room's light sets is on (its light grids: area + 0x70).
+    const u32 light_set = ed_at(0x8061FDA8u);
+    room_light_camera(room, light_set != 0u ? (int)mem_read8(cpu, light_set) : -1, cpu->timebase / 675000ull);
 }
 
 // The game's collision, for the third-person camera's line test: the world a
@@ -5729,6 +5880,8 @@ static bool camera_collide(CPUState* cpu, const float start[3], const float end[
         hit[i] = guest_read_f32(cpu, out + i * 4u) - offset[i];
     return true;
 }
+
+static bool camera_collide_known(void) { return g_collide_world != 0u && g_collide_segment != 0u && g_collide_test != 0u; }
 
 // The game fades out whatever is at or behind its camera (Alex, when its
 // camera looks from her head at something she examines), measured from its
@@ -6254,6 +6407,7 @@ static bool g_player_light_found;
 
 static void hle_light_load(CPUState* cpu) {
     g_hle_passthrough = true;
+    drop_spell_light(cpu);
     if (g_player_light_colour == 0u || cpu->gpr[3] != ed_at(PLAYER_LIGHT))
         return;
     mem_write32(cpu, ed_at(PLAYER_LIGHT) + 12u, g_player_light_colour);
@@ -6341,6 +6495,10 @@ static void find_health_setter(CPUState* cpu) {
             light_load->intercept = hle_light_load;
             channels->intercept = hle_light_channels;
             g_player_light_found = true;
+            // Its place in the PAL disc only: bl load twice.
+            g_spell_lights_found = ed_at(SPELL_LIGHT_RUN) == SPELL_LIGHT_RUN && ed_column() == 0 &&
+                                   (mem_read32(cpu, 0x801F2F14u) & 0xFC000003u) == 0x48000001u &&
+                                   (mem_read32(cpu, 0x801F2F38u) & 0xFC000003u) == 0x48000001u;
         }
         if (getenv("ED_LIGHT_LOG") != NULL)
             light_load->notify = log_light_load;
@@ -7370,6 +7528,11 @@ static void find_spawn(CPUState* cpu) {
 }
 
 bool hle_spawn_available(void) { return g_spawn_found; }
+
+// The player's room, 0 where it is not known.
+static u32 player_room(CPUState* cpu) {
+    return g_spawn_found && sda_ready(cpu) ? mem_read32(cpu, cpu->gpr[13] + (u32)(s32)g_spawn_room_offset) : 0u;
+}
 void hle_spawn(int type) { g_spawn_request = type; }
 
 // The creature types alive in the area now (not the player), with how many
@@ -7774,5 +7937,240 @@ void hle_gx_state_save(void* out) {
 
 void hle_gx_state_load(const void* in) {
     (void)in;
+}
+#endif
+
+#ifdef ED_AURORA
+// Quick item swap: a button puts the weapon or torch held before back in the
+// hand (sword <> torch), through the game's own functions, without the menu.
+// With nothing remembered, the next weapon or light in the inventory. PAL only.
+//
+// The game's equip function is a toggle: called with the held item it takes it
+// off, so never with one that is attached. It acts at once and does not wait;
+// what the menu runs after it (the animations that go with the item) can wait
+// for ARAM or the VI, so that runs in the game's thread, as a tail call.
+#define SWAP_EQUIP 0x800C9FD4u     // (owner id, item id, 0, slots, 0)
+#define SWAP_ANIMS 0x8007A788u     // (player): held-item animations
+#define SWAP_FADE 0x801E7C98u     // (): a fade or a tint is on the screen
+#define SWAP_EFFECT 0x8006DB04u    // (mask): sanity effect flags, as the menu asks
+#define SWAP_TABLE 0x80588DF0u     // who has what attached: 20 entries
+#define SWAP_ENTRY_SIZE 0x198u
+#define SWAP_PLAYER_ID 0x53F8u     // below r13
+#define SWAP_PLAYER 0x53F4u
+#define SWAP_OBJECTS 0x53DCu       // -> +4 the first object
+
+typedef struct {
+    u32 id, kind;
+} SwapItem;
+
+static struct {
+    int found;                // 0 not looked for, 1 yes, -1 no
+    u32 player, character;    // whose history this is
+    SwapItem held, before;    // held last, and the one held before it
+    u32 wait;                 // pad reads until the next swap may start
+} g_swap;
+
+static u32 swap_sda(CPUState* cpu, u32 below) { return mem_read32(cpu, cpu->gpr[13] - below); }
+
+// The object with an id, or 0.
+static u32 swap_object(CPUState* cpu, u32 id) {
+    const u32 list = swap_sda(cpu, SWAP_OBJECTS);
+    if (id == 0u || !guest_ram_range_valid(cpu, list, 8u))
+        return 0u;
+    u32 object = mem_read32(cpu, list + 4u);
+    for (int i = 0; i < 2048 && guest_ram_range_valid(cpu, object, 0x38u); i++) {
+        if (mem_read32(cpu, object + 0x10u) == id)
+            return object;
+        object = mem_read32(cpu, object + 4u);
+    }
+    return 0u;
+}
+
+// The player's row of the attachment table, or 0.
+static u32 swap_entry(CPUState* cpu, u32 owner) {
+    for (u32 i = 0; i < 20u; i++) {
+        const u32 entry = SWAP_TABLE + i * SWAP_ENTRY_SIZE;
+        if (mem_read32(cpu, entry) == owner)
+            return mem_read32(cpu, entry + 0x184u) <= 32u ? entry : 0u;
+    }
+    return 0u;
+}
+
+// The item in the main hand (slot bit 2), or 0.
+static u32 swap_held(CPUState* cpu, u32 entry) {
+    const u32 count = mem_read32(cpu, entry + 0x184u);
+    for (u32 i = 0; i < count; i++)
+        if ((mem_read32(cpu, entry + 8u + i * 12u) & 2u) != 0u)
+            return mem_read32(cpu, entry + 4u + i * 12u);
+    return 0u;
+}
+
+static bool swap_attached(CPUState* cpu, u32 entry, u32 id) {
+    const u32 count = mem_read32(cpu, entry + 0x184u);
+    for (u32 i = 0; i < count; i++)
+        if (mem_read32(cpu, entry + 4u + i * 12u) == id)
+            return true;
+    return false;
+}
+
+// What an item is: its kind (0 when unreadable), the slots it goes in and its
+// flags (bit 0 weapon, bit 1 ammunition, bit 4 light: 1 melee, 7 and 0xB guns). Slots 0: not for the main hand.
+static u32 swap_item(CPUState* cpu, u32 id, u32 entry, u32* slots, u32* class_) {
+    *slots = *class_ = 0u;
+    const u32 object = swap_object(cpu, id);
+    const u32 item = object != 0u ? mem_read32(cpu, object + 0x2Cu) : 0u;
+    if (!guest_ram_range_valid(cpu, item, 0x1Cu))
+        return 0u;
+    const u32 kind = mem_read32(cpu, item + 0xCu);
+    const u32 def = mem_read32(cpu, item);
+    if (!guest_ram_range_valid(cpu, def, 0x20u))
+        return kind;
+    const u32 masks = mem_read32(cpu, def);
+    if (!guest_ram_range_valid(cpu, masks, 0x20u))
+        return kind;
+    const u32 mask = mem_read32(cpu, masks);
+    *class_ = mem_read32(cpu, def + 0x10u);
+    // +0x14: the second of a pair, which comes with the first.
+    if ((mask & 2u) != 0u && (mask & ~mem_read32(cpu, entry + 0x188u)) == 0u && mem_read32(cpu, item + 0x14u) == 0u)
+        *slots = mask;
+    return kind;
+}
+
+// The item to take: the one remembered while it is still carried, else the
+// next weapon or light after the held one, round the inventory.
+static u32 swap_pick(CPUState* cpu, u32 player, u32 entry, u32 held, SwapItem want, u32* slots) {
+    const u32 inventory = mem_read32(cpu, player + 0x30u);
+    if (!guest_ram_range_valid(cpu, inventory, 12u))
+        return 0u;
+    u32 first = 0u, first_slots = 0u, next = 0u, next_slots = 0u, light = 0u, light_slots = 0u;
+    u32 held_slots, held_class = 0u;
+    if (held != 0u)
+        swap_item(cpu, held, entry, &held_slots, &held_class);
+    bool past = false;
+    u32 node = mem_read32(cpu, inventory + 4u);
+    for (int i = 0; i < 64 && guest_ram_range_valid(cpu, node, 12u); i++, node = mem_read32(cpu, node + 4u)) {
+        const u32 id = mem_read32(cpu, node + 8u);
+        if (id == held && held != 0u) {
+            past = true;
+            continue;
+        }
+        u32 mask, class_;
+        const u32 kind = swap_item(cpu, id, entry, &mask, &class_);
+        if (mask == 0u || swap_attached(cpu, entry, id))
+            continue;
+        if (id == want.id && kind == want.kind) {
+            *slots = mask;
+            return id;
+        }
+        if ((class_ & 0x11u) == 0u)
+            continue;  // neither a weapon nor a light
+        if ((class_ & 0x10u) != 0u && light == 0u)
+            light = id, light_slots = mask;
+        if (first == 0u)
+            first = id, first_slots = mask;
+        if (past && next == 0u)
+            next = id, next_slots = mask;
+    }
+    if ((held_class & 1u) != 0u && light != 0u) {  // sword <> torch before sword <> gun
+        *slots = light_slots;
+        return light;
+    }
+    *slots = next != 0u ? next_slots : first_slots;
+    return next != 0u ? next : first;
+}
+
+// The player stands or walks, free to act: what the game asks before it opens
+// the inventory (0x80006CDC), with the player's own answer (message 0x87) read
+// from the state it depends on.
+static bool swap_free(CPUState* cpu, u32 player) {
+    if (game_menu_open(cpu) || cutscene_playing(cpu))
+        return false;
+    if (mem_read32(cpu, 0x8061EDD0u) != 0x800083C8u || mem_read32(cpu, 0x8061F8F0u) != 0u ||
+        mem_read32(cpu, 0x8058AFFCu) != 0u)
+        return false;  // not the play loop, or an area change
+    if (swap_sda(cpu, 0x6680u) != 2u ||  // play
+        swap_sda(cpu, 0x6678u) != 0u || swap_sda(cpu, 0x6460u) != 0u ||  // a scene
+        swap_sda(cpu, 0x5730u) != 0u || swap_sda(cpu, 0x5740u) != 0u ||  // a spell
+        swap_sda(cpu, 0x5BA0u) != 0u || swap_sda(cpu, 0x5AECu) == 0x60u)  // the menu's scene; a room without it
+        return false;
+    // The pad drives the player: one of two control contexts is active.
+    const u32 a = swap_sda(cpu, 0x5A14u), b = swap_sda(cpu, 0x5A10u);
+    if (!(guest_ram_range_valid(cpu, a, 0x14u) && mem_read32(cpu, a + 0x10u) == 0u) &&
+        !(guest_ram_range_valid(cpu, b, 0x14u) && mem_read32(cpu, b + 0x10u) == 0u))
+        return false;
+    // State 1 is standing and walking; attacks, reloads, hits and death are others.
+    if (mem_read32(cpu, player + 0x14u) != 1u || mem_read32(cpu, player + 0x18u) != 1u ||
+        mem_read8(cpu, player + 0x20u) != 0u)
+        return false;
+    u32 fade = 1u;
+    if (!hle_guest_call_within(cpu, SWAP_FADE, NULL, 0, 0.0, &fade, 4000u) || fade != 0u)
+        return false;
+    const u32 mask = 0x1001u;  // no menu (1), no equipping (0x1000)
+    u32 effect = 1u;
+    return hle_guest_call_within(cpu, SWAP_EFFECT, &mask, 1, 0.0, &effect, 4000u) && effect == 0u;
+}
+
+// Every pad read, on the game's thread, as the LAST thing hle_PADRead does
+// (after hle_set_u32: the tail call puts the player in r3; every caller of
+// PADRead ignores its result). `pressed`: the button went down in this read.
+static void quick_swap(CPUState* cpu, bool pressed) {
+    if (g_swap.found < 0 || ed_column() != 0 || !sda_ready(cpu))
+        return;
+    if (g_swap.found == 0) {
+        g_swap.found = ed_code_is(cpu, SWAP_EQUIP, 0x9421FFD0u) && ed_code_is(cpu, SWAP_ANIMS, 0x9421FFE0u) &&
+                               ed_code_is(cpu, SWAP_EFFECT, 0x9421FFF0u) && ed_code_is(cpu, SWAP_FADE, 0x800DAAE8u)
+                           ? 1
+                           : -1;
+        if (g_swap.found < 0) {
+            fprintf(stderr, "[swap] the equip code was not found: no quick swap\n");
+            return;
+        }
+    }
+    if (g_swap.wait != 0u)
+        g_swap.wait--;
+    const u32 owner = swap_sda(cpu, SWAP_PLAYER_ID), player = swap_sda(cpu, SWAP_PLAYER);
+    if (owner == 0u || !guest_ram_range_valid(cpu, player, 0x38u) || mem_read32(cpu, player + 0x10u) != owner)
+        return;
+    const u32 model = mem_read32(cpu, player + 0x34u);
+    const u32 entry = swap_entry(cpu, owner);
+    if (entry == 0u || !guest_ram_range_valid(cpu, model, 0x250u))
+        return;
+    // Another character (a chapter, a loaded game): forget. A remembered item
+    // must also still be carried, and of the same kind, when it is used.
+    const u32 character = mem_read32(cpu, model + 0x244u);
+    if (player != g_swap.player || character != g_swap.character) {
+        const SwapItem none = {0u, 0u};
+        g_swap.player = player;
+        g_swap.character = character;
+        g_swap.held = g_swap.before = none;
+    }
+    const u32 held = swap_held(cpu, entry);
+    u32 slots, class_;
+    if (held != 0u && held != g_swap.held.id) {  // also one equipped in the menu
+        g_swap.before = g_swap.held;
+        g_swap.held.id = held;
+        g_swap.held.kind = swap_item(cpu, held, entry, &slots, &class_);
+    }
+    if (!pressed || g_swap.wait != 0u)
+        return;
+    const bool free_ = swap_free(cpu, player);
+    g_hle_passthrough = g_hle_tail_call = false;  // a hook inside a host call may have set either
+    if (!free_)
+        return;
+    const u32 id = swap_pick(cpu, player, entry, held, held != 0u ? g_swap.before : g_swap.held, &slots);
+    if (id == 0u)
+        return;  // nothing else to hold
+    const u32 args[5] = {owner, id, 0u, slots, 0u};
+    u32 result = 0u;
+    const bool done = hle_guest_call_within(cpu, SWAP_EQUIP, args, 5, 0.0, &result, 200000u);
+    g_hle_passthrough = g_hle_tail_call = false;
+    const u32 now = swap_held(cpu, entry);
+    fprintf(stderr, "[swap] item 0x%X -> 0x%X%s\n", held, id, done && now == id ? "" : ": not taken");
+    if (!done || now == 0u)
+        return;
+    g_swap.wait = 15u;  // each swap reads about half a megabyte; let the flame settle too
+    cpu->gpr[3] = player;
+    cpu->pc = SWAP_ANIMS;  // returns to PADRead's caller
+    g_hle_tail_call = true;
 }
 #endif

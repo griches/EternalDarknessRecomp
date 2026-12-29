@@ -22,6 +22,9 @@ Settings g_settings = {
     .glow = 0,
     .hdr = true,  // only where the display has it
     .ssao = 1,
+    .candles = true,
+    .surface_detail = true,
+    .room_light = 0,  // the disc's own look until the player asks for more
     .hdr_peak = 1000,
 #if defined(__APPLE__)
     .hdr_paper = 100,  // macOS's own SDR white (EDR 1.0)
@@ -115,6 +118,12 @@ void settings_load(void) {
             g_settings.hdr = n != 0;
         else if (strcmp(key, "ssao") == 0)
             g_settings.ssao = clamp_int(n, 0, 2);
+        else if (strcmp(key, "surface_detail") == 0)
+            g_settings.surface_detail = n != 0;
+        else if (strcmp(key, "candles") == 0)
+            g_settings.candles = n != 0;
+        else if (strcmp(key, "room_light") == 0)
+            g_settings.room_light = clamp_int(n, 0, 3);
         else if (strcmp(key, "hdr_peak") == 0)
             g_settings.hdr_peak = clamp_int(n, 100, 4000);
         else if (strcmp(key, "hdr_paper") == 0)
@@ -173,6 +182,9 @@ void settings_save(void) {
     fprintf(f, "glow = %d\n", g_settings.glow);
     fprintf(f, "hdr = %d\n", g_settings.hdr ? 1 : 0);
     fprintf(f, "ssao = %d\n", g_settings.ssao);
+    fprintf(f, "candles = %d\n", g_settings.candles ? 1 : 0);
+    fprintf(f, "surface_detail = %d\n", g_settings.surface_detail ? 1 : 0);
+    fprintf(f, "room_light = %d\n", g_settings.room_light);
     fprintf(f, "hdr_peak = %d\n", g_settings.hdr_peak);
     fprintf(f, "hdr_paper = %d\n", g_settings.hdr_paper);
     fprintf(f, "hdr_black = %d\n", g_settings.hdr_black);
@@ -227,6 +239,7 @@ void settings_apply_graphics(void) {
     dol_aurora_set_hdr(g_settings.hdr);
     static const float kSsao[] = {0.f, 1.3f, 2.4f};
     dol_aurora_set_ssao(kSsao[g_settings.ssao]);
+    dol_aurora_keep_room_shaders(g_settings.room_light != 0);
     // Black level in steps of 0.0002 linear: -10 sinks the darkest 0.002
     // (about 7/255 of SDR) to black, the most that looked right on an OLED.
     dol_aurora_set_hdr_levels((float)g_settings.hdr_paper, (float)g_settings.hdr_peak,

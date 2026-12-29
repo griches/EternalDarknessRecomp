@@ -62,6 +62,7 @@ cp "$B/libedhost.dylib" "$C/Frameworks/"
 cp "$OUT/obj/edprep" "$OUT/obj/dolrecomp/dolrecomp" "$R/tools/"
 cp "$SRC/config/GEDE01/symbols.txt" "$SRC/config/GEDE01/signatures.txt" "$R/tools/"
 cp -R "$SRC/res" "$R/res"
+rm -f "$R/res/surface.bin"  # made from the game's pictures: not for a package
 cp "$SRC/res/icon/AppIcon.icns" "$R/AppIcon.icns"
 # What the player's build compiles: the host files that see the disc, the
 # host and runtime headers, and the defines the rest of the host was built with.

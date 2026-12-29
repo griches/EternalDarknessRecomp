@@ -20,6 +20,9 @@ typedef struct {
     int glow;             // light glows round lamps, flames, magick: 0 off, 1 soft, 2 strong
     bool hdr;             // HDR output where the display has it (light past SDR white)
     int ssao;             // ambient occlusion: 0 off, 1 soft, 2 strong
+    int room_light;       // dynamic lights: 0 painted, 1 moving shadows, 2 all lamps real, 3 dramatic (room_light.c)
+    bool surface_detail;  // bumps and shine on the rooms' surfaces, with Dramatic (room_light.c); the mansion and the church hall
+    bool candles;         // candles for the lamps, with Dramatic (room_light.c); the mansion
     // HDR calibration (Graphics enhancements > Calibrate HDR): the display's
     // peak and SDR white in nits, and the black level in steps (-5 sinks,
     // up to 10 lifts the darkest light).

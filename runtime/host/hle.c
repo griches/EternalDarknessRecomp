@@ -3629,6 +3629,7 @@ static bool cutscene_playing(CPUState* cpu) {
            guest_read_f32(cpu, g_letterbox_height) > 0.0f;
 }
 
+static void quick_swap(CPUState* cpu, bool pressed);
 static void hle_PADRead(CPUState* cpu) {
     u32 out = hle_arg_u32(cpu, 0);
     DolPadState state[4];
@@ -3720,6 +3721,7 @@ static void hle_PADRead(CPUState* cpu) {
         mem_write8(cpu, p + 11u, 0);
     }
     hle_set_u32(cpu, motor_mask);
+    quick_swap(cpu, controls_take_swap());  // last: it may go on in the game
 }
 
 static void hle_PADReset(CPUState* cpu) {
@@ -7778,5 +7780,240 @@ void hle_gx_state_save(void* out) {
 
 void hle_gx_state_load(const void* in) {
     (void)in;
+}
+#endif
+
+#ifdef ED_AURORA
+// Quick item swap: a button puts the weapon or torch held before back in the
+// hand (sword <> torch), through the game's own functions, without the menu.
+// With nothing remembered, the next weapon or light in the inventory. PAL only.
+//
+// The game's equip function is a toggle: called with the held item it takes it
+// off, so never with one that is attached. It acts at once and does not wait;
+// what the menu runs after it (the animations that go with the item) can wait
+// for ARAM or the VI, so that runs in the game's thread, as a tail call.
+#define SWAP_EQUIP 0x800C9FD4u     // (owner id, item id, 0, slots, 0)
+#define SWAP_ANIMS 0x8007A788u     // (player): held-item animations
+#define SWAP_FADE 0x801E7C98u     // (): a fade or a tint is on the screen
+#define SWAP_EFFECT 0x8006DB04u    // (mask): sanity effect flags, as the menu asks
+#define SWAP_TABLE 0x80588DF0u     // who has what attached: 20 entries
+#define SWAP_ENTRY_SIZE 0x198u
+#define SWAP_PLAYER_ID 0x53F8u     // below r13
+#define SWAP_PLAYER 0x53F4u
+#define SWAP_OBJECTS 0x53DCu       // -> +4 the first object
+
+typedef struct {
+    u32 id, kind;
+} SwapItem;
+
+static struct {
+    int found;                // 0 not looked for, 1 yes, -1 no
+    u32 player, character;    // whose history this is
+    SwapItem held, before;    // held last, and the one held before it
+    u32 wait;                 // pad reads until the next swap may start
+} g_swap;
+
+static u32 swap_sda(CPUState* cpu, u32 below) { return mem_read32(cpu, cpu->gpr[13] - below); }
+
+// The object with an id, or 0.
+static u32 swap_object(CPUState* cpu, u32 id) {
+    const u32 list = swap_sda(cpu, SWAP_OBJECTS);
+    if (id == 0u || !guest_ram_range_valid(cpu, list, 8u))
+        return 0u;
+    u32 object = mem_read32(cpu, list + 4u);
+    for (int i = 0; i < 2048 && guest_ram_range_valid(cpu, object, 0x38u); i++) {
+        if (mem_read32(cpu, object + 0x10u) == id)
+            return object;
+        object = mem_read32(cpu, object + 4u);
+    }
+    return 0u;
+}
+
+// The player's row of the attachment table, or 0.
+static u32 swap_entry(CPUState* cpu, u32 owner) {
+    for (u32 i = 0; i < 20u; i++) {
+        const u32 entry = SWAP_TABLE + i * SWAP_ENTRY_SIZE;
+        if (mem_read32(cpu, entry) == owner)
+            return mem_read32(cpu, entry + 0x184u) <= 32u ? entry : 0u;
+    }
+    return 0u;
+}
+
+// The item in the main hand (slot bit 2), or 0.
+static u32 swap_held(CPUState* cpu, u32 entry) {
+    const u32 count = mem_read32(cpu, entry + 0x184u);
+    for (u32 i = 0; i < count; i++)
+        if ((mem_read32(cpu, entry + 8u + i * 12u) & 2u) != 0u)
+            return mem_read32(cpu, entry + 4u + i * 12u);
+    return 0u;
+}
+
+static bool swap_attached(CPUState* cpu, u32 entry, u32 id) {
+    const u32 count = mem_read32(cpu, entry + 0x184u);
+    for (u32 i = 0; i < count; i++)
+        if (mem_read32(cpu, entry + 4u + i * 12u) == id)
+            return true;
+    return false;
+}
+
+// What an item is: its kind (0 when unreadable), the slots it goes in and its
+// flags (bit 0 weapon, bit 1 ammunition, bit 4 light: 1 melee, 7 and 0xB guns). Slots 0: not for the main hand.
+static u32 swap_item(CPUState* cpu, u32 id, u32 entry, u32* slots, u32* class_) {
+    *slots = *class_ = 0u;
+    const u32 object = swap_object(cpu, id);
+    const u32 item = object != 0u ? mem_read32(cpu, object + 0x2Cu) : 0u;
+    if (!guest_ram_range_valid(cpu, item, 0x1Cu))
+        return 0u;
+    const u32 kind = mem_read32(cpu, item + 0xCu);
+    const u32 def = mem_read32(cpu, item);
+    if (!guest_ram_range_valid(cpu, def, 0x20u))
+        return kind;
+    const u32 masks = mem_read32(cpu, def);
+    if (!guest_ram_range_valid(cpu, masks, 0x20u))
+        return kind;
+    const u32 mask = mem_read32(cpu, masks);
+    *class_ = mem_read32(cpu, def + 0x10u);
+    // +0x14: the second of a pair, which comes with the first.
+    if ((mask & 2u) != 0u && (mask & ~mem_read32(cpu, entry + 0x188u)) == 0u && mem_read32(cpu, item + 0x14u) == 0u)
+        *slots = mask;
+    return kind;
+}
+
+// The item to take: the one remembered while it is still carried, else the
+// next weapon or light after the held one, round the inventory.
+static u32 swap_pick(CPUState* cpu, u32 player, u32 entry, u32 held, SwapItem want, u32* slots) {
+    const u32 inventory = mem_read32(cpu, player + 0x30u);
+    if (!guest_ram_range_valid(cpu, inventory, 12u))
+        return 0u;
+    u32 first = 0u, first_slots = 0u, next = 0u, next_slots = 0u, light = 0u, light_slots = 0u;
+    u32 held_slots, held_class = 0u;
+    if (held != 0u)
+        swap_item(cpu, held, entry, &held_slots, &held_class);
+    bool past = false;
+    u32 node = mem_read32(cpu, inventory + 4u);
+    for (int i = 0; i < 64 && guest_ram_range_valid(cpu, node, 12u); i++, node = mem_read32(cpu, node + 4u)) {
+        const u32 id = mem_read32(cpu, node + 8u);
+        if (id == held && held != 0u) {
+            past = true;
+            continue;
+        }
+        u32 mask, class_;
+        const u32 kind = swap_item(cpu, id, entry, &mask, &class_);
+        if (mask == 0u || swap_attached(cpu, entry, id))
+            continue;
+        if (id == want.id && kind == want.kind) {
+            *slots = mask;
+            return id;
+        }
+        if ((class_ & 0x11u) == 0u)
+            continue;  // neither a weapon nor a light
+        if ((class_ & 0x10u) != 0u && light == 0u)
+            light = id, light_slots = mask;
+        if (first == 0u)
+            first = id, first_slots = mask;
+        if (past && next == 0u)
+            next = id, next_slots = mask;
+    }
+    if ((held_class & 1u) != 0u && light != 0u) {  // sword <> torch before sword <> gun
+        *slots = light_slots;
+        return light;
+    }
+    *slots = next != 0u ? next_slots : first_slots;
+    return next != 0u ? next : first;
+}
+
+// The player stands or walks, free to act: what the game asks before it opens
+// the inventory (0x80006CDC), with the player's own answer (message 0x87) read
+// from the state it depends on.
+static bool swap_free(CPUState* cpu, u32 player) {
+    if (game_menu_open(cpu) || cutscene_playing(cpu))
+        return false;
+    if (mem_read32(cpu, 0x8061EDD0u) != 0x800083C8u || mem_read32(cpu, 0x8061F8F0u) != 0u ||
+        mem_read32(cpu, 0x8058AFFCu) != 0u)
+        return false;  // not the play loop, or an area change
+    if (swap_sda(cpu, 0x6680u) != 2u ||  // play
+        swap_sda(cpu, 0x6678u) != 0u || swap_sda(cpu, 0x6460u) != 0u ||  // a scene
+        swap_sda(cpu, 0x5730u) != 0u || swap_sda(cpu, 0x5740u) != 0u ||  // a spell
+        swap_sda(cpu, 0x5BA0u) != 0u || swap_sda(cpu, 0x5AECu) == 0x60u)  // the menu's scene; a room without it
+        return false;
+    // The pad drives the player: one of two control contexts is active.
+    const u32 a = swap_sda(cpu, 0x5A14u), b = swap_sda(cpu, 0x5A10u);
+    if (!(guest_ram_range_valid(cpu, a, 0x14u) && mem_read32(cpu, a + 0x10u) == 0u) &&
+        !(guest_ram_range_valid(cpu, b, 0x14u) && mem_read32(cpu, b + 0x10u) == 0u))
+        return false;
+    // State 1 is standing and walking; attacks, reloads, hits and death are others.
+    if (mem_read32(cpu, player + 0x14u) != 1u || mem_read32(cpu, player + 0x18u) != 1u ||
+        mem_read8(cpu, player + 0x20u) != 0u)
+        return false;
+    u32 fade = 1u;
+    if (!hle_guest_call_within(cpu, SWAP_FADE, NULL, 0, 0.0, &fade, 4000u) || fade != 0u)
+        return false;
+    const u32 mask = 0x1001u;  // no menu (1), no equipping (0x1000)
+    u32 effect = 1u;
+    return hle_guest_call_within(cpu, SWAP_EFFECT, &mask, 1, 0.0, &effect, 4000u) && effect == 0u;
+}
+
+// Every pad read, on the game's thread, as the LAST thing hle_PADRead does
+// (after hle_set_u32: the tail call puts the player in r3; every caller of
+// PADRead ignores its result). `pressed`: the button went down in this read.
+static void quick_swap(CPUState* cpu, bool pressed) {
+    if (g_swap.found < 0 || ed_column() != 0 || !sda_ready(cpu))
+        return;
+    if (g_swap.found == 0) {
+        g_swap.found = ed_code_is(cpu, SWAP_EQUIP, 0x9421FFD0u) && ed_code_is(cpu, SWAP_ANIMS, 0x9421FFE0u) &&
+                               ed_code_is(cpu, SWAP_EFFECT, 0x9421FFF0u) && ed_code_is(cpu, SWAP_FADE, 0x800DAAE8u)
+                           ? 1
+                           : -1;
+        if (g_swap.found < 0) {
+            fprintf(stderr, "[swap] the equip code was not found: no quick swap\n");
+            return;
+        }
+    }
+    if (g_swap.wait != 0u)
+        g_swap.wait--;
+    const u32 owner = swap_sda(cpu, SWAP_PLAYER_ID), player = swap_sda(cpu, SWAP_PLAYER);
+    if (owner == 0u || !guest_ram_range_valid(cpu, player, 0x38u) || mem_read32(cpu, player + 0x10u) != owner)
+        return;
+    const u32 model = mem_read32(cpu, player + 0x34u);
+    const u32 entry = swap_entry(cpu, owner);
+    if (entry == 0u || !guest_ram_range_valid(cpu, model, 0x250u))
+        return;
+    // Another character (a chapter, a loaded game): forget. A remembered item
+    // must also still be carried, and of the same kind, when it is used.
+    const u32 character = mem_read32(cpu, model + 0x244u);
+    if (player != g_swap.player || character != g_swap.character) {
+        const SwapItem none = {0u, 0u};
+        g_swap.player = player;
+        g_swap.character = character;
+        g_swap.held = g_swap.before = none;
+    }
+    const u32 held = swap_held(cpu, entry);
+    u32 slots, class_;
+    if (held != 0u && held != g_swap.held.id) {  // also one equipped in the menu
+        g_swap.before = g_swap.held;
+        g_swap.held.id = held;
+        g_swap.held.kind = swap_item(cpu, held, entry, &slots, &class_);
+    }
+    if (!pressed || g_swap.wait != 0u)
+        return;
+    const bool free_ = swap_free(cpu, player);
+    g_hle_passthrough = g_hle_tail_call = false;  // a hook inside a host call may have set either
+    if (!free_)
+        return;
+    const u32 id = swap_pick(cpu, player, entry, held, held != 0u ? g_swap.before : g_swap.held, &slots);
+    if (id == 0u)
+        return;  // nothing else to hold
+    const u32 args[5] = {owner, id, 0u, slots, 0u};
+    u32 result = 0u;
+    const bool done = hle_guest_call_within(cpu, SWAP_EQUIP, args, 5, 0.0, &result, 200000u);
+    g_hle_passthrough = g_hle_tail_call = false;
+    const u32 now = swap_held(cpu, entry);
+    fprintf(stderr, "[swap] item 0x%X -> 0x%X%s\n", held, id, done && now == id ? "" : ": not taken");
+    if (!done || now == 0u)
+        return;
+    g_swap.wait = 15u;  // each swap reads about half a megabyte; let the flame settle too
+    cpu->gpr[3] = player;
+    cpu->pc = SWAP_ANIMS;  // returns to PADRead's caller
+    g_hle_tail_call = true;
 }
 #endif

@@ -64,17 +64,18 @@ const unsigned short kGcButton[kActionCount] = {
     0x0100 /* A */, 0x0200 /* B */, 0x0400 /* X */, 0x0800 /* Y */,
     0x0010 /* Z */, 0x0040 /* L */, 0x0020 /* R */, 0x1000 /* Start */,
     0x0008 /* up */, 0x0004 /* down */, 0x0001 /* left */, 0x0002 /* right */,
+    0 /* the swap: not the game's */,
 };
 
 const char* const kActionNames[kActionCount] = {
     "Attack / Confirm", "Action / Cancel", "Creep", "Quickcast", "Reload",
     "Sprint", "Target", "Pause", "Spell up", "Spell down", "Spell left",
-    "Spell right",
+    "Spell right", "Swap weapon / torch",
 };
 
 const char* const kActionIds[kActionCount] = {
     "attack", "action", "creep", "quickcast", "reload", "sprint", "target",
-    "pause", "spell_up", "spell_down", "spell_left", "spell_right",
+    "pause", "spell_up", "spell_down", "spell_left", "spell_right", "swap",
 };
 
 // The keyboard is the same in every layout until it is rebound.
@@ -82,18 +83,20 @@ constexpr int kKeys[kActionCount] = {
     SDL_SCANCODE_J, SDL_SCANCODE_K, SDL_SCANCODE_U, SDL_SCANCODE_I,
     SDL_SCANCODE_Q, SDL_SCANCODE_E, SDL_SCANCODE_R, SDL_SCANCODE_RETURN,
     SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+    SDL_SCANCODE_X,
 };
 
 // The mouse, the same in every layout until it is rebound: the left button
 // attacks, the right targets, the middle acts (looks closely, opens), the
 // side buttons reload (back) and quickcast (forward).
-constexpr int kMouse[kActionCount] = {1, 2, 0, 5, 4, 0, 3, 0, 0, 0, 0, 0};
+constexpr int kMouse[kActionCount] = {1, 2, 0, 5, 4, 0, 3, 0, 0, 0, 0, 0, 0};
 
 // GameCube positions, as Aurora maps a controller by default.
 const int kOriginalPad[kActionCount][2] = {
     {kSouth, kNone}, {kEast, kNone}, {kWest, kNone}, {kNorth, kNone},
     {kRB, kNone},    {kLT, kNone},   {kRT, kNone},   {kStart, kNone},
     {kDUp, kNone},   {kDDown, kNone}, {kDLeft, kNone}, {kDRight, kNone},
+    {kLB, kNone},  // free here: the GameCube has no such button
 };
 
 // Modern: attack and confirm on RT and A, action and cancel on B, aim on LT,
@@ -104,6 +107,7 @@ const int kModernPad[kActionCount][2] = {
     {kRT, kSouth}, {kEast, kNone}, {kR3, kNone},    {kNorth, kNone},
     {kWest, kNone}, {kL3, kLB},    {kLT, kRB},      {kStart, kNone},
     {kDUp, kNone},  {kDDown, kNone}, {kDLeft, kNone}, {kDRight, kNone},
+    {kNone, kNone},  // every button is taken: the key, or a button in Custom
 };
 
 // The Tome (the game's pause menu) in Modern and Custom: the GameCube face
@@ -115,6 +119,7 @@ const int kTomePad[kActionCount][2] = {
     {kSouth, kNone}, {kEast, kNone}, {kWest, kNone},  {kNorth, kNone},
     {kRT, kLT},      {kLB, kNone},   {kRB, kNone},    {kStart, kNone},
     {kDUp, kNone},   {kDDown, kNone}, {kDLeft, kNone}, {kDRight, kNone},
+    {kNone, kNone},
 };
 
 Binding g_bindings[kActionCount];
@@ -126,6 +131,7 @@ std::atomic<bool> g_game_menu{false};
 // from one scene, they go on into the next).
 std::atomic<bool> g_cutscene{false};
 std::atomic<bool> g_fast_forward{false};
+std::atomic<bool> g_swap{false};  // the swap button went down
 // When a button or key last went down (SDL ticks, ms), for the fast-forward
 // prompt: it shows only after a press.
 std::atomic<Uint64> g_last_press{0};
@@ -521,6 +527,7 @@ std::string serialize() {
 
 void parse(const char* text) {
     load_preset(kOriginal);
+    bool swap_saved = false;
     std::string s(text);
     size_t pos = 0;
     while (pos < s.size()) {
@@ -557,7 +564,19 @@ void parse(const char* text) {
         if (plus != std::string::npos)
             b.pad[1] = native_from_id(pads.substr(plus + 1));
         g_bindings[action] = b;
+        swap_saved = swap_saved || action == kSwap;
     }
+    // A layout saved before there was a swap: it takes no button or key that
+    // does something else in it.
+    if (!swap_saved)
+        for (int a = 0; a < kSwap; a++) {
+            Binding& swap = g_bindings[kSwap];
+            for (int n : g_bindings[a].pad)
+                if (n == swap.pad[0])
+                    swap.pad[0] = kNone;
+            if (g_bindings[a].key == swap.key)
+                swap.key = 0;
+        }
 }
 
 void save() {
@@ -872,6 +891,13 @@ bool read_pad(DolPadState* state) {
                 s.button |= kGcButton[a];
         } else if (v >= 128) {
             s.button |= kGcButton[a];
+        }
+        if (a == kSwap) {
+            static bool was = true;
+            const bool down = v >= 128;
+            if (down && !was && !tome && !cutscene && hle_game_mode() == 2)
+                g_swap.store(true, std::memory_order_relaxed);
+            was = down;
         }
     }
     mouse_to_pad(s);
@@ -1344,6 +1370,10 @@ extern "C" void controls_set_cutscene(bool playing) {
 
 extern "C" bool controls_fast_forward(void) {
     return controls::g_fast_forward.load(std::memory_order_relaxed);
+}
+
+extern "C" bool controls_take_swap(void) {
+    return controls::g_swap.exchange(false, std::memory_order_relaxed);
 }
 
 extern "C" bool controls_take_debug_request(void) {

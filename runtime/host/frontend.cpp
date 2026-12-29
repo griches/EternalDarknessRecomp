@@ -1932,6 +1932,29 @@ void update_fps_counter() {
     draw->AddText(font, size, ImVec2{at.x + pad.x, at.y + pad.y}, IM_COL32(0xf0, 0xe6, 0xc8, 0xff), text);
 }
 
+// "Compiling Shaders..." at the screen's bottom left while the graphics card's
+// programs for something new are being built: until then it is not drawn, or
+// with its old light. It stays for a second after the last, so that it can be read.
+void update_compiling_notice() {
+    static Uint64 last = 0;
+    const Uint64 now = SDL_GetTicks();
+    if (aurora_get_stats()->queuedPipelines != 0)
+        last = now;
+    if (last == 0 || now - last >= 1000 || ImGui::GetCurrentContext() == nullptr)
+        return;
+    const float dp = overlay_dp();
+    ImFont* font = g_fps_font != nullptr ? g_fps_font : ImGui::GetFont();
+    const char* text = "Compiling Shaders...";
+    const float size = 18.f * dp;
+    const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, text);
+    const ImVec2 pad{8.f * dp, 3.f * dp};
+    const ImVec2 at{14.f * dp, ImGui::GetMainViewport()->Size.y - 10.f * dp - extent.y - 2.f * pad.y};
+    ImDrawList* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+    draw->AddRectFilled(at, ImVec2{at.x + extent.x + 2.f * pad.x, at.y + extent.y + 2.f * pad.y},
+                        IM_COL32(0, 0, 0, 0x99), 4.f * dp);
+    draw->AddText(font, size, ImVec2{at.x + pad.x, at.y + pad.y}, IM_COL32(0xf0, 0xe6, 0xc8, 0xff), text);
+}
+
 // While a cutscene plays, the fast-forward prompt at the screen's bottom right
 // (in the letterbox bar): RB's icon (Tab's on the keyboard) and a
 // fast-forward sign. Each cutscene starts without it; any button or key
@@ -2732,6 +2755,7 @@ extern "C" void frontend_frame(void) {
         run_hdr_calibration(calibration_test_step);
     }
     update_fps_counter();
+    update_compiling_notice();
     update_fast_forward_prompt();
     insanity_frame();
     controls::light_frame();

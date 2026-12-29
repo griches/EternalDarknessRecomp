@@ -23,6 +23,7 @@ enum Action {
     kSpellDown,
     kSpellLeft,
     kSpellRight,
+    kSwap,       // the port's own: weapon <> torch (quick_swap in hle.c)
     kActionCount,
 };
 
@@ -111,6 +112,8 @@ bool controls_take_debug_request(void);
 // four times speed.
 void controls_set_cutscene(bool playing);
 bool controls_fast_forward(void);
+// Once after each press of the swap button in play.
+bool controls_take_swap(void);
 // The alignment of the spell the player is casting (hle.c): 1 Chattur'gha,
 // 2 Ulyaoth, 3 Xel'lotath, 4 Mantorok; 0 when none is being cast.
 void controls_set_cast_alignment(int alignment);

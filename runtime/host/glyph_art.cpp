@@ -51,7 +51,8 @@ const Texture kTextures[] = {
     {0x069eb3996db5fb97ull, 266, 48, kPressA},     {0xca3c336b53954eaeull, 388, 51, kPressAPal},
     {0x7910715fce98efbfull, 850, 480, kLanguage},
     {0x9e51063f6b37567aull, 640, 480, kBrightness},
-    {0x8c09f05f3ad264d8ull, 640, 480, kBrightnessJa},  // the Japanese disc's {0x5b2ecb5d1ba4b71aull, 75, 46, kQuickY},
+    {0x8c09f05f3ad264d8ull, 640, 480, kBrightnessJa},  // the Japanese disc's
+    {0x5b2ecb5d1ba4b71aull, 75, 46, kQuickY},
     {0x1e01f71343d270a4ull, 72, 76, kQuickDpad},   {0x145356da7aa6f360ull, 143, 128, kFaceCard},
     {0x643354e7d16f12f6ull, 32, 64, kNoteA},       {0x66baf1041997e1f1ull, 32, 64, kNoteY},
     {0x8832b7241bbb1cf3ull, 32, 64, kNoteB},       {0x90abe76e0509b0f1ull, 32, 64, kNoteX},

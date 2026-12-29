@@ -607,6 +607,10 @@ static void continue_irq_callback(CPUState* cpu) {
     }
 }
 
+bool hle_callback_pending(void) {
+    return g_callback_count != 0u || g_callback_active;
+}
+
 bool hle_poll_callback(CPUState* cpu) {
     g_callback_visits++;
     if (cpu == NULL || g_callback_count == 0 ||

@@ -21,6 +21,7 @@
 #include "host/interrupt.h"
 #include "host/mmio.h"
 #include "host/quickstate.h"
+#include "host/room_light.h"
 #include "host/sdk_map.h"
 #include "host/compat.h"
 #include "host/pad_sound.h"
@@ -5645,6 +5646,144 @@ static void find_player_modes(CPUState* cpu) {
     fprintf(stderr, "[camera] the player's mode bits not found: looking closely is told by the game's zoom\n");
 }
 
+static u32 player_room(CPUState* cpu);  // with the spawn's
+
+// The game's moving lights: twelve pointers at GAME_LIGHTS, the first counts
+// most, each to one of the twelve lights at GAME_LIGHT_POOL (+0 id, +40 in use,
+// +42 room, +52 place, +64 colour, +68 strength, +108 the function that runs
+// it, SPELL_LIGHT_RUN for a cast's circle). It lights each corner of the room's
+// surfaces with them, through everything, and the bodies: where the renderer
+// has a spell's light of its own (room_light.c) this one is black for both.
+#define GAME_LIGHTS 0x80604E60u
+#define GAME_LIGHT_POOL 0x80604E90u
+#define GAME_LIGHT_SIZE 0x7Cu
+#define SPELL_LIGHT_RUN 0x801D6E00u
+#define SPELL_LIGHT_STRENGTH 100000.0f
+// The spells under way, linked by +20: +56 where the caster stood, +68 the id of
+// its light, +4081 what it is (6: the circle, whose spell is at +644).
+#define SPELLS_RUNNING 0x8061FCECu
+#define SPELL_CIRCLE 6u
+static u32 g_spell_light;        // the pool's entry that is ours to light, 0: none
+static bool g_spell_lights_found;
+static bool camera_collide(CPUState* cpu, const float start[3], const float end[3], float radius, float hit[3]);
+static bool camera_collide_known(void);
+
+// The spell whose light has this id: where its caster stood (the light's own
+// height is kept between 10 and 600, wherever the room's floor is) and whether
+// the circle is still being drawn. The creatures' lights of this kind have none.
+static bool spell_of_light(CPUState* cpu, u32 id, RoomSpell* spell) {
+    u32 o = mem_read32(cpu, SPELLS_RUNNING);
+    for (int i = 0; i < 64 && guest_ram_range_valid(cpu, o, 0xFF8u); i++, o = mem_read32(cpu, o + 20u)) {
+        const bool circle = mem_read8(cpu, o + 4081u) == SPELL_CIRCLE;
+        const u32 s = circle ? mem_read32(cpu, o + 644u) : o;
+        if (!guest_ram_range_valid(cpu, s, 0xFF8u) || mem_read32(cpu, s + 68u) != id)
+            continue;
+        float at[3];
+        for (u32 c = 0; c < 3u; c++)
+            at[c] = guest_read_f32(cpu, s + 56u + c * 4u);
+        if (!isfinite(at[0]) || !isfinite(at[1]) || !isfinite(at[2]))
+            return false;
+        memcpy(spell->at, at, sizeof at);
+        spell->cast = !circle;
+        return true;
+    }
+    return false;
+}
+
+// How far a light may go from the caster each way round, a few ways a frame
+// from when the spell begins; until then it stays by them.
+static void spell_ways(CPUState* cpu, RoomSpell* spell) {
+    static float free[ROOM_SPELL_WAYS];
+    static u32 id;
+    static int known;
+    if (spell->id != id) {
+        id = spell->id;
+        known = 0;
+        for (int i = 0; i < ROOM_SPELL_WAYS; i++)
+            free[i] = 0.0f;
+    }
+    if (id == 0u)
+        return;  // the next one is measured anew, whatever its number
+    const float from[3] = {spell->at[0], spell->at[1], spell->at[2] + 150.0f};
+    for (int n = 0; n < 4 && known < ROOM_SPELL_WAYS; n++, known++) {
+        const float a = 6.2831853f * (float)known / ROOM_SPELL_WAYS, x = cosf(a), y = sinf(a);
+        const float to[3] = {from[0] + x * 200.0f, from[1] + y * 200.0f, from[2]};
+        float hit[3];
+        free[known] = 170.0f;
+        if (camera_collide_known() && camera_collide(cpu, from, to, 15.0f, hit))
+            free[known] = fmaxf(0.0f, (hit[0] - from[0]) * x + (hit[1] - from[1]) * y - 30.0f);
+    }
+    memcpy(spell->free, free, sizeof free);
+}
+
+static void find_spell_light(CPUState* cpu, u32 room) {
+    static u32 last;
+    static float at[3];
+    static bool cast;
+    g_spell_light = 0u;
+    RoomSpell spell = {0};
+    // A scene has the lights (the game's 80157364): it hides a spell's, and holds it.
+    if (g_spell_lights_found && mem_read16(cpu, 0x8059B1C0u) != 0xFFFFu && mem_read8(cpu, 0x8059B1C3u) != 0u &&
+        mem_read32(cpu, 0x8059B20Cu) != 0u) {
+        room_light_spell(&spell);
+        return;
+    }
+    for (u32 i = 0; g_spell_lights_found && room_light_spells(room) && i < 12u; i++) {
+        const u32 e = mem_read32(cpu, GAME_LIGHTS + i * 4u);
+        if (e < GAME_LIGHT_POOL || e >= GAME_LIGHT_POOL + 12u * GAME_LIGHT_SIZE)
+            break;  // not set up yet
+        if (mem_read8(cpu, e + 40u) == 0u || mem_read16(cpu, e + 42u) != room ||
+            mem_read32(cpu, e + 108u) != SPELL_LIGHT_RUN || mem_read32(cpu, e) == 0u)
+            continue;
+        const u32 rgba = mem_read32(cpu, e + 64u);
+        const float strength = (float)(s32)mem_read32(cpu, e + 68u) / SPELL_LIGHT_STRENGTH;
+        const u32 id = mem_read32(cpu, e);
+        if (strength <= 0.0f || (g_spell_light != 0u && id != last))
+            continue;
+        if (!spell_of_light(cpu, id, &spell)) {
+            if (id != last)
+                continue;
+            memcpy(spell.at, at, sizeof at);  // the spell is over, its light still fades
+            spell.cast = cast;
+        }
+        for (u32 c = 0; c < 3u; c++)
+            spell.color[c] = (float)(rgba >> (24u - c * 8u) & 255u) / 255.0f;
+        spell.id = id;
+        spell.power = strength < 1.0f ? strength : fminf(1.0f + 0.12f * (strength - 1.0f), 1.6f);
+        g_spell_light = e;
+        if (id == last)
+            break;  // with two at once the first one stays
+    }
+    last = spell.id;
+    memcpy(at, spell.at, sizeof at);
+    cast = spell.cast;
+    spell_ways(cpu, &spell);
+    if (!room_light_spell(&spell))
+        g_spell_light = 0u;  // ours still fades from the one before: this one stays the game's
+}
+
+// As the game loads a light into GX (fn(light, ..., r6 slot)): for the room's
+// surfaces the entry's own, for a body one in a copy of the entry on the stack.
+static void drop_spell_light(CPUState* cpu) {
+    if (g_spell_light == 0u)
+        return;
+    const u32 lr = cpu->lr, entry = cpu->gpr[3] - 52u;
+    if (lr == 0x801F2F18u || lr == 0x801F2F3Cu) {
+        if (entry == g_spell_light) {
+            // Only marked: a surface not yet drawn with our lights keeps it.
+            const u32 ours = (cpu->gpr[1] - 0x640u) & ~15u;
+            for (u32 o = 0; o < 20u; o += 4u)
+                mem_write32(cpu, ours + o, mem_read32(cpu, cpu->gpr[3] + o));
+            mem_write8(cpu, ours + 15u, ROOM_LIGHT_OURS);
+            cpu->gpr[3] = ours;
+        }
+    } else if ((lr == 0x801E6770u || lr == 0x801E6794u || lr == 0x801E8B30u || lr == 0x801E8B54u ||
+                lr == 0x801E8C7Cu || lr == 0x801E8CA0u) &&
+               entry != g_spell_light && mem_read32(cpu, entry) == mem_read32(cpu, g_spell_light)) {
+        mem_write8(cpu, cpu->gpr[3] + 15u, ROOM_LIGHT_OURS);
+    }
+}
+
 static void notify_look_at(CPUState* cpu) {
     if (cpu->lr != g_camera_look_at_return)
         return;
@@ -5657,6 +5796,12 @@ static void notify_look_at(CPUState* cpu) {
         camera_set_examining(hidden, looking);
     }
     camera_look_at(cpu);
+    const u32 room = player_room(cpu);
+    room_candles(cpu, ed_at(0x8058AFC0u));
+    find_spell_light(cpu, room);
+    // Which of the room's light sets is on (its light grids: area + 0x70).
+    const u32 light_set = ed_at(0x8061FDA8u);
+    room_light_camera(room, light_set != 0u ? (int)mem_read8(cpu, light_set) : -1, cpu->timebase / 675000ull);
 }
 
 // The game's collision, for the third-person camera's line test: the world a
@@ -5735,6 +5880,8 @@ static bool camera_collide(CPUState* cpu, const float start[3], const float end[
         hit[i] = guest_read_f32(cpu, out + i * 4u) - offset[i];
     return true;
 }
+
+static bool camera_collide_known(void) { return g_collide_world != 0u && g_collide_segment != 0u && g_collide_test != 0u; }
 
 // The game fades out whatever is at or behind its camera (Alex, when its
 // camera looks from her head at something she examines), measured from its
@@ -6260,6 +6407,7 @@ static bool g_player_light_found;
 
 static void hle_light_load(CPUState* cpu) {
     g_hle_passthrough = true;
+    drop_spell_light(cpu);
     if (g_player_light_colour == 0u || cpu->gpr[3] != ed_at(PLAYER_LIGHT))
         return;
     mem_write32(cpu, ed_at(PLAYER_LIGHT) + 12u, g_player_light_colour);
@@ -6347,6 +6495,10 @@ static void find_health_setter(CPUState* cpu) {
             light_load->intercept = hle_light_load;
             channels->intercept = hle_light_channels;
             g_player_light_found = true;
+            // Its place in the PAL disc only: bl load twice.
+            g_spell_lights_found = ed_at(SPELL_LIGHT_RUN) == SPELL_LIGHT_RUN && ed_column() == 0 &&
+                                   (mem_read32(cpu, 0x801F2F14u) & 0xFC000003u) == 0x48000001u &&
+                                   (mem_read32(cpu, 0x801F2F38u) & 0xFC000003u) == 0x48000001u;
         }
         if (getenv("ED_LIGHT_LOG") != NULL)
             light_load->notify = log_light_load;
@@ -7376,6 +7528,11 @@ static void find_spawn(CPUState* cpu) {
 }
 
 bool hle_spawn_available(void) { return g_spawn_found; }
+
+// The player's room, 0 where it is not known.
+static u32 player_room(CPUState* cpu) {
+    return g_spawn_found && sda_ready(cpu) ? mem_read32(cpu, cpu->gpr[13] + (u32)(s32)g_spawn_room_offset) : 0u;
+}
 void hle_spawn(int type) { g_spawn_request = type; }
 
 // The creature types alive in the area now (not the player), with how many

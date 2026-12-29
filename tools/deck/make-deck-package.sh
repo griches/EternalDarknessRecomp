@@ -99,6 +99,7 @@ for d in "$Z"/libc/include/*; do
   esac
 done
 cp -r "$SRC/res" "$OUT/res"
+rm -f "$OUT/res/surface.bin"  # made from the game's pictures: not for a package
 # The Deck's built shaders (Dawn cache made on a Steam Deck with SteamOS's Mesa):
 # merged into the player's cache on the first start, 2.7 s of pipeline builds
 # down to about 1 s there. On another GPU or driver its rows are simply unused.

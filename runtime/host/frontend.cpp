@@ -10,6 +10,7 @@
 #include "host/controls.h"
 #include "host/insanity.h"
 #include "host/report.h"
+#include "host/room_light.h"
 #include "host/settings.h"
 #include "host/texpack.h"
 #include "ed_build_id.h"
@@ -638,10 +639,13 @@ Row vibration_row() {
 
 // Graphics enhancements: the options' rows and photo mode change the same
 // values, applied at once.
+bool european_disc() { return std::strcmp(ed_game_id(), "GEDP01") == 0; }
+
 namespace enhancement {
-enum { kGlow, kOcclusion, kHdr, kShadows, kHdTextures, kFiltering, kCount };
+enum { kGlow, kOcclusion, kHdr, kShadows, kHdTextures, kFiltering, kRoomLight, kCandles, kSurface, kCount };
 const char* const kNames[kCount] = {"Glow", "Ambient occlusion", "HDR", "Baked shadows", "HD textures",
-                                    "Texture filtering"};
+                                    "Texture filtering", "Dynamic lights", "Candles", "Surface detail"};
+const char* const kRoomLights[] = {"Painted", "Moving shadows", "Fully dynamic", "Dramatic"};
 const char* const kLevels[] = {"Off", "Soft", "Strong"};
 
 bool available(int which) {
@@ -649,6 +653,8 @@ bool available(int which) {
         return dol_aurora_hdr_available();
     if (which == kHdTextures)
         return texpack_count() != 0;
+    if (which == kCandles || which == kSurface)
+        return g_settings.room_light == 3;
     return true;
 }
 
@@ -658,6 +664,9 @@ std::string value(int which) {
     case kOcclusion: return kLevels[g_settings.ssao];
     case kHdr: return available(which) ? on_off(g_settings.hdr) : "Not on this display";
     case kShadows: return g_settings.sharp_shadows ? "Sharp" : "Original";
+    case kRoomLight: return kRoomLights[g_settings.room_light];
+    case kCandles: return available(which) ? on_off(g_settings.candles) : "Needs Dramatic";
+    case kSurface: return available(which) ? on_off(g_settings.surface_detail) : "Needs Dramatic";
     case kHdTextures: return available(which) ? on_off(g_settings.hd_textures) : "No pack";
     case kFiltering: return g_settings.anisotropy <= 1 ? "Off" : std::to_string(g_settings.anisotropy) + "x";
     default: return "";
@@ -669,6 +678,9 @@ void change(int which, int dir) {
     case kGlow: cycle(g_settings.glow, 3, dir); break;
     case kOcclusion: cycle(g_settings.ssao, 3, dir); break;
     case kHdr: g_settings.hdr = !g_settings.hdr; break;
+    case kRoomLight: cycle(g_settings.room_light, 4, dir); break;
+    case kCandles: g_settings.candles = !g_settings.candles; break;
+    case kSurface: g_settings.surface_detail = !g_settings.surface_detail; break;
     case kShadows: g_settings.sharp_shadows = !g_settings.sharp_shadows; break;
     case kHdTextures: g_settings.hd_textures = !g_settings.hd_textures; break;
     case kFiltering: {
@@ -686,14 +698,18 @@ void change(int which, int dir) {
     settings_apply_graphics();
 }
 
-const char* const kNotes[kCount] = {
+const char* const kNotes[] = {
     "Lamps, flames, magick and glowing runes give off a soft haze of light.",
     "Corners, creases and the ground round feet darken where light can't reach, worked out from depth each frame.",
     "On an HDR display, glowing light shines brighter than white.",
     "The rooms' light and shadow: Sharp upscales it as each room loads, Original keeps the disc's soft, blocky maps.",
     "The texture pack in your textures folder.",
     "With the HD textures, floors and walls at a slant stay sharp into the distance. 16x is the sharpest.",
+    "The rooms' lamps, once the menu closes. Moving shadows: bodies block the painted light. Fully dynamic: every lamp is real.",
+    "Candles burn in the mansion where lamps were; bulbs and chandeliers stay. Needs Dramatic dynamic lights.",
+    "In the mansion and the church's hall: carvings and joints catch the light, polished stone and metal shine. Needs Dramatic.",
 };
+static_assert(sizeof kNotes / sizeof kNotes[0] == kCount);
 
 }  // namespace enhancement
 
@@ -874,8 +890,12 @@ void build_options() {
     // Graphics: the enhancements, most visible first (HDR is with Display).
     {
         using namespace enhancement;
-        static const int kOrder[] = {kHdTextures, kShadows, kFiltering, kOcclusion, kGlow};
+        static const int kOrder[] = {kHdTextures, kShadows, kFiltering, kOcclusion, kGlow, kRoomLight, kCandles, kSurface};
         for (int which : kOrder) {
+            if (which == kSurface && !room_light_has_surfaces())
+                continue;  // made from the game's pictures: not in the repository, nor is what makes it
+            if (which == kCandles && !european_disc())
+                continue;
             Row r{kNames[which], value(which)};
             if (which == kHdTextures)
                 r.section = "III \u00b7 Graphics";
@@ -1029,6 +1049,8 @@ void build_controls() {
 
 void build_mapping() {
     for (int a = 0; a < controls::kActionCount; a++) {
+        if (a == controls::kSwap && !european_disc())
+            continue;  // quick_swap (hle.c) has its addresses only
         Row r{controls::action_name(a)};
         if (controls::capturing() && controls::capture_action() == a) {
             r.value = "Press a button, key or mouse button...";
@@ -1781,6 +1803,9 @@ bool run_menu() {
 }  // namespace
 
 std::string frontend_res_dir() { return res_dir(); }
+extern "C" void frontend_res_file(const char* name, char* out, size_t size) {
+    std::snprintf(out, size, "%s/%s", res_dir().c_str(), name);
+}
 
 // Before ImGui's first frame (its font atlas is locked during one): Fira Sans
 // Bold, the menus' face, baked large so the counter stays sharp at any scale.

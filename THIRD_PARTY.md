@@ -5,7 +5,10 @@ the code and data below. Every package (the Mac app, the Linux / Steam Deck fold
 the Windows folder, the PS5 title) carries their licence texts in a `licenses/` folder, made by
 `tools/collect-licenses.sh`.
 
-No part of the game is in this repository. The Mac app and the Linux / Steam
+No part of the game is in this repository. (`res/room_lights.bin` holds
+measurements worked out from its rooms, no textures, meshes, code or light maps:
+lamp positions and strengths, window boxes, a coarse grid of light, and floor and
+ceiling heights.) The Mac app and the Linux / Steam
 Deck folder hold none of it either: they translate the game's code from the
 player's own disc on their machine. The Windows folder and the PS5 title come
 ready-made, with the game's code already translated; the game's graphics,

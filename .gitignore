@@ -14,5 +14,7 @@ saves/
 logs/
 # HD texture packs you add (Dolphin format, tex1_*.png).
 textures/
+# Surface detail maps, made from the game's pictures (runtime/host/room_light.c).
+res/surface.bin
 .DS_Store
 .build-commit

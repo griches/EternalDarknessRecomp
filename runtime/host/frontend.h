@@ -31,6 +31,9 @@ const char* ed_game_id(void);
 // For AuroraBackendConfig.imgui_init: the FPS counter's font into ImGui.
 void frontend_imgui_init(void);
 
+// The path of a file in the res folder.
+void frontend_res_file(const char* name, char* out, size_t size);
+
 // Photo mode is on (holding Back): the game sees no input.
 bool frontend_photo_active(void);
 
